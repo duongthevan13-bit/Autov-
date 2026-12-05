@@ -53,6 +53,7 @@ object DrawPlan {
         val colorBtn = pt(Target.BTN_COLOR)
         val penBtn = pt(Target.TOOL_PEN)
         val close = pt(Target.CLOSE_EMPTY)
+        val preview = pt(Target.COLOR_PREVIEW)
         val gw = plan.gridW
         val gh = plan.gridH
         val cellW = canvas.width() / gw
@@ -113,6 +114,8 @@ object DrawPlan {
                     s.value = to
                 }
             }
+            // Đọc màu thật trong ô xem trước (khi bảng màu còn mở) để biết chỉnh có đúng không.
+            steps.add(Step.CheckColor(preview.x, preview.y, c.rgb))
             steps.add(Step.Tap(close.x, close.y))
             steps.add(Step.Wait(900))
 
@@ -203,6 +206,7 @@ object DrawPlan {
             is Step.Stroke -> it.durationMs
             is Step.Wait -> it.ms
             is Step.Tap -> 40L
+            is Step.CheckColor -> 700L
         } + 80L
     }
 
