@@ -6,6 +6,8 @@ import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
@@ -17,6 +19,9 @@ import android.widget.TextView
 import android.widget.Toast
 import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Group
+import com.autodraw.app.image.ImagePlanner
+import com.autodraw.app.image.ImageStore
+import com.autodraw.app.service.DrawPlan
 import com.autodraw.app.service.AutoDrawService
 import com.autodraw.app.service.GestureRunner
 import com.autodraw.app.service.TestPlans
@@ -132,7 +137,7 @@ class OverlayController(
             button("Thử nút") { runButtonTest() },
             button("Thử lớp") { runLayerTest() }
         ))
-        root.addView(row(pauseBtn, button("⏹ Dừng") { runner.stop() }))
+        root.addView(row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { runner.stop() }))
         root.addView(row(frameBtn, button("Ẩn") { hide() }))
         root.addView(row(groupLabel, *groupBtns.values.toTypedArray()))
         return root
@@ -206,6 +211,31 @@ class OverlayController(
         stopEdit()
         val (w, h) = screenSize()
         runner.start(TestPlans.buttonTest(cal, w, h))
+    }
+
+    /** Đọc ảnh đã chọn, xử lý ở luồng nền rồi phát nét vẽ thật. */
+    private fun runImage() {
+        stopEdit()
+        val bmp = ImageStore.load(service)
+        if (bmp == null) {
+            toast("Chưa chọn ảnh: mở app AutoDraw, bấm \"3. Chọn ảnh\"")
+            return
+        }
+        val (w, h) = screenSize()
+        val c = cal.canvas()
+        val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
+        val detail = ImageStore.detail(service)
+        toast("Đang xử lý ảnh…")
+        Thread {
+            val plan = ImagePlanner.plan(bmp, px.width() / px.height(), detail)
+            val steps = DrawPlan.toSteps(plan, cal, w, h, px)
+            val minutes = (DrawPlan.estimateMs(steps) / 60000.0).let { Math.round(it).coerceAtLeast(1L) }
+            Handler(Looper.getMainLooper()).post {
+                if (panel == null) return@post
+                toast("${plan.strokeCount} nét, ${plan.colors.size} màu, khoảng $minutes phút")
+                runner.start(steps)
+            }
+        }.start()
     }
 
     private fun runLayerTest() {
