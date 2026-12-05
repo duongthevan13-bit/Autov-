@@ -519,4 +519,45 @@ class OverlayController(
         } else {
             ev.commit() // giữ thay đổi của chế độ trước khi chuyển
         }
-        ev.switchTo(m, 
+                ev.switchTo(m, g)
+        editMode = m
+        editGroup = if (m == EditView.Mode.POINTS) g else null
+        refreshLabels()
+    }
+
+    private fun stopEdit() {
+        edit?.let {
+            it.commit()
+            try { wm.removeView(it) } catch (_: IllegalArgumentException) { }
+        }
+        edit = null
+        editMode = null
+        editGroup = null
+        refreshLabels()
+    }
+
+    /** Cửa sổ thêm sau nằm trên cùng, nên gắn lại bảng điều khiển để nó không bị lớp căn che. */
+    private fun bringPanelToFront() {
+        val p = panel ?: return
+        val lp = panelLp ?: return
+        try { wm.removeViewImmediate(p) } catch (_: IllegalArgumentException) { }
+        wm.addView(p, lp)
+    }
+
+    // ---------- tiện ích ----------
+
+    private fun dpi(v: Int) = (v * dp).toInt()
+
+    private fun toast(msg: String) = Toast.makeText(service, msg, Toast.LENGTH_SHORT).show()
+
+    @Suppress("DEPRECATION")
+    private fun screenSize(): Pair<Int, Int> =
+        if (Build.VERSION.SDK_INT >= 30) {
+            val b = wm.currentWindowMetrics.bounds
+            b.width() to b.height()
+        } else {
+            val dm = DisplayMetrics()
+            wm.defaultDisplay.getRealMetrics(dm)
+            dm.widthPixels to dm.heightPixels
+        }
+}
