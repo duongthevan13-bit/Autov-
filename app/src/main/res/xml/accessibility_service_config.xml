@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">AutoDraw</string>
-    <string name="service_description">Cho phép AutoDraw hiển thị bảng điều khiển nổi và phát các cử chỉ chạm/vuốt để tự động vẽ trên ứng dụng vẽ.</string>
-</resources>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/service_description"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canPerformGestures="true"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.autodraw.app.MainActivity" />
