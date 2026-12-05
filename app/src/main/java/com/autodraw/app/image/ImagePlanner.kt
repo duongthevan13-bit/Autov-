@@ -22,10 +22,18 @@ object ImagePlanner {
         val strokeCount: Int get() = colors.sumOf { it.segs.size }
     }
 
-    fun plan(src: Bitmap, canvasAspect: Float, detail: Int): Plan {
+    /** [rows] > 0: lưới có đúng ngần ấy hàng (Progressive); 0: dùng độ rộng lưới theo [detail]. */
+    fun plan(src: Bitmap, canvasAspect: Float, detail: Int, rows: Int = 0): Plan {
         val d = detail.coerceIn(0, 2)
-        val gw = GRID_W[d]
-        val gh = (gw / canvasAspect).roundToInt().coerceIn(8, 400)
+        val gw: Int
+        val gh: Int
+        if (rows > 0) {
+            gh = rows.coerceIn(8, MAX_ROWS)
+            gw = (gh * canvasAspect).roundToInt().coerceIn(8, 800)
+        } else {
+            gw = GRID_W[d]
+            gh = (gw / canvasAspect).roundToInt().coerceIn(8, 400)
+        }
         val k = COLOR_COUNT[d]
         val grid = cropScale(src, gw, gh)
         val n = gw * gh
@@ -141,6 +149,16 @@ object ImagePlanner {
         val preview = Bitmap.createScaledBitmap(small, gw * scale, gh * scale, false)
         return Plan(gw, gh, planned, preview)
     }
+
+    /** Trần tuyệt đối của số hàng; giới hạn thật là chiều cao canvas tính bằng px (mảnh hơn 1 px thì không vẽ được). */
+    const val MAX_ROWS = 8640
+
+    /**
+     * Đổi giá trị Progressive (0..8640) thành số hàng dùng thật: 0 = tự động (trả 0), còn lại bị chặn
+     * bởi [MAX_ROWS] và chiều cao canvas tính bằng px.
+     */
+    fun effectiveRows(progressive: Int, canvasHeightPx: Float): Int =
+        if (progressive <= 0) 0 else minOf(progressive, MAX_ROWS, canvasHeightPx.toInt()).coerceAtLeast(8)
 
     /** Cắt giữa theo tỉ lệ gw:gh rồi thu nhỏ dần để ít răng cưa. */
     private fun cropScale(src: Bitmap, gw: Int, gh: Int): Bitmap {
