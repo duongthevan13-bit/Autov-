@@ -2,6 +2,9 @@ package com.autodraw.app.service
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Build
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import com.autodraw.app.overlay.OverlayController
 
@@ -22,6 +25,32 @@ class AutoDrawService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+
+    /** Chụp màn hình (Android 11+). [onDone] chạy trên main thread; null nếu lỗi / bị chặn. */
+    fun grabScreen(onDone: (Bitmap?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onDone(null)
+            return
+        }
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                    val bmp = try {
+                        Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
+                            ?.copy(Bitmap.Config.ARGB_8888, false)
+                    } catch (e: Throwable) {
+                        null
+                    }
+                    screenshot.hardwareBuffer.close()
+                    onDone(bmp)
+                }
+
+                override fun onFailure(errorCode: Int) = onDone(null)
+            })
+        } catch (e: Throwable) {
+            onDone(null)
+        }
+    }
 
     override fun onInterrupt() {
         runner?.stop()
