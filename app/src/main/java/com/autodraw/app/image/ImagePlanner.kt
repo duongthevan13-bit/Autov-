@@ -10,8 +10,8 @@ import kotlin.math.roundToInt
  * làm mịn nhãn, rồi tạo các nét ngang theo từng hàng cho từng màu (sáng → tối).
  */
 object ImagePlanner {
-    val GRID_W = intArrayOf(40, 64, 96)
-    val COLOR_COUNT = intArrayOf(6, 8, 10)
+    val GRID_W = intArrayOf(96, 160, 256)
+    val COLOR_COUNT = intArrayOf(12, 20, 32)
     val DETAIL_NAMES = arrayOf("Thô", "Vừa", "Mịn")
 
     /** Cách đặt ảnh vào khung canvas. */
@@ -37,10 +37,10 @@ object ImagePlanner {
         val gh: Int
         if (rows > 0) {
             gh = rows.coerceIn(8, MAX_ROWS)
-            gw = (gh * canvasAspect).roundToInt().coerceIn(8, 800)
+            gw = (gh * canvasAspect).roundToInt().coerceIn(8, 50000)
         } else {
             gw = GRID_W[d]
-            gh = (gw / canvasAspect).roundToInt().coerceIn(8, 400)
+            gh = (gw / canvasAspect).roundToInt().coerceIn(8, 50000)
         }
         val k = COLOR_COUNT[d]
         val grid = fitScale(src, gw, gh, fit)
@@ -60,18 +60,20 @@ object ImagePlanner {
             lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
         }
 
-        // k-means, khởi tạo theo phân vị độ sáng để kết quả ổn định.
-        val order = (0 until n).sortedBy { lum[it] }
+        // k-means chạy trên mẫu con (tối đa ~40000 điểm) cho nhanh; khởi tạo theo phân vị độ sáng.
+        val stepS = maxOf(1, n / 40000)
+        val sample = (0 until n step stepS).sortedBy { lum[it] }
+        val sn = sample.size
         val cr = FloatArray(k)
         val cg = FloatArray(k)
         val cb = FloatArray(k)
         for (c in 0 until k) {
-            val idx = order[(((c + 0.5f) / k) * n).toInt().coerceIn(0, n - 1)]
+            val idx = sample[(((c + 0.5f) / k) * sn).toInt().coerceIn(0, sn - 1)]
             cr[c] = r[idx]; cg[c] = g[idx]; cb[c] = b[idx]
         }
         val label = IntArray(n)
-        fun assign() {
-            for (i in 0 until n) {
+        fun assignOne(i: Int) {
+            run {
                 var best = 0
                 var bd = Float.MAX_VALUE
                 for (c in 0 until k) {
@@ -84,13 +86,14 @@ object ImagePlanner {
                 label[i] = best
             }
         }
-        repeat(10) {
-            assign()
+        fun assign() { for (i in 0 until n) assignOne(i) }
+        repeat(25) {
+            for (i in sample) assignOne(i)
             val sr = FloatArray(k)
             val sg = FloatArray(k)
             val sb = FloatArray(k)
             val cnt = IntArray(k)
-            for (i in 0 until n) {
+            for (i in sample) {
                 val c = label[i]
                 sr[c] += r[i]; sg[c] += g[i]; sb[c] += b[i]; cnt[c]++
             }
@@ -103,7 +106,8 @@ object ImagePlanner {
         // Lọc đa số 3x3 để bỏ các điểm lẻ (ít nét hơn, tranh sạch hơn).
         val smooth = IntArray(n)
         val votes = IntArray(k)
-        for (y in 0 until gh) for (x in 0 until gw) {
+        if (d > 0) System.arraycopy(label, 0, smooth, 0, n)
+        else for (y in 0 until gh) for (x in 0 until gw) {
             votes.fill(0)
             for (dy in -1..1) for (dx in -1..1) {
                 val yy = y + dy
@@ -159,7 +163,7 @@ object ImagePlanner {
     }
 
     /** Trần tuyệt đối của số hàng; giới hạn thật là chiều cao canvas tính bằng px (mảnh hơn 1 px thì không vẽ được). */
-    const val MAX_ROWS = 8640
+    const val MAX_ROWS = 50000
 
     /**
      * Đổi giá trị Progressive (0..8640) thành số hàng dùng thật: 0 = tự động (trả 0), còn lại bị chặn
