@@ -6,12 +6,29 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 
 /** Một bước thao tác tự động. Toạ độ tính bằng pixel màn hình. */
 sealed class Step {
     data class Tap(val x: Float, val y: Float) : Step()
     data class Stroke(val points: List<PointF>, val durationMs: Long) : Step()
     data class Wait(val ms: Long) : Step()
+}
+
+/** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
+fun stepCostMs(step: Step): Long = 80L + when (step) {
+    is Step.Stroke -> step.durationMs
+    is Step.Wait -> step.ms
+    is Step.Tap -> 40L
+}
+
+/** 75 giây → "01:15"; từ 1 giờ trở lên → "1:02:03". */
+fun formatDuration(ms: Long): String {
+    val total = (ms / 1000L).coerceAtLeast(0L)
+    val h = total / 3600L
+    val m = (total % 3600L) / 60L
+    val s = total % 60L
+    return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }
 
 /**
@@ -32,11 +49,40 @@ class GestureRunner(private val service: AccessibilityService) {
     private var generation = 0
     private var retries = 0
 
+    /** Tổng thời gian ước tính của lượt chạy hiện tại (ms). */
+    var totalMs = 0L
+        private set
+
+    /** Số thứ tự lượt chạy, tăng mỗi lần [start]. */
+    var runId = 0
+        private set
+
+    /** true nếu lượt chạy gần nhất đã chạy hết bước (không phải bị dừng tay). */
+    var finished = false
+        private set
+
+    private var queuedMs = 0L
+    private var curCost = 0L
+    private var curStartedAt = 0L
+
+    /** Thời gian ước tính còn lại (ms): các bước đang chờ + phần chưa xong của bước đang chạy. */
+    fun remainingMs(): Long {
+        val inFlightLeft = if (curCost > 0L) {
+            (curCost - (SystemClock.elapsedRealtime() - curStartedAt)).coerceAtLeast(0L)
+        } else 0L
+        return queuedMs + inFlightLeft
+    }
+
     fun start(steps: List<Step>) {
         generation++
         queue.clear()
         queue.addAll(steps)
         retries = 0
+        queuedMs = steps.sumOf { stepCostMs(it) }
+        totalMs = queuedMs
+        curCost = 0L
+        finished = false
+        runId++
         setState(State.RUNNING)
         next()
     }
@@ -56,6 +102,9 @@ class GestureRunner(private val service: AccessibilityService) {
     fun stop() {
         generation++
         queue.clear()
+        queuedMs = 0L
+        curCost = 0L
+        finished = false
         setState(State.IDLE)
     }
 
@@ -68,9 +117,14 @@ class GestureRunner(private val service: AccessibilityService) {
         if (state != State.RUNNING || inFlight) return
         val step = queue.removeFirstOrNull()
         if (step == null) {
+            finished = true
             setState(State.IDLE)
             return
         }
+        val cost = stepCostMs(step)
+        queuedMs = (queuedMs - cost).coerceAtLeast(0L)
+        curCost = cost
+        curStartedAt = SystemClock.elapsedRealtime()
         inFlight = true
         val gen = generation
         when (step) {
@@ -112,12 +166,14 @@ class GestureRunner(private val service: AccessibilityService) {
 
     private fun onStepDone(gen: Int, step: Step, success: Boolean) {
         inFlight = false
+        curCost = 0L
         if (gen == generation) {
             if (success) {
                 retries = 0
             } else if (retries < MAX_RETRIES) {
                 retries++
                 queue.addFirst(step)
+                queuedMs += stepCostMs(step)
             } else {
                 retries = 0 // bỏ qua bước lỗi, chạy tiếp
             }
