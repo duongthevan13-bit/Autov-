@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
@@ -25,6 +26,10 @@ import com.autodraw.app.service.DrawPlan
 import com.autodraw.app.service.AutoDrawService
 import com.autodraw.app.service.GestureRunner
 import com.autodraw.app.service.TestPlans
+import com.autodraw.app.service.formatDuration
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Quản lý bảng điều khiển nổi và lớp phủ căn chỉnh, gắn trực tiếp vào AccessibilityService
@@ -48,6 +53,26 @@ class OverlayController(
     private lateinit var pauseBtn: Button
     private lateinit var frameBtn: Button
     private lateinit var groupBtns: Map<Group, Button>
+    private lateinit var timeView: TextView
+    private lateinit var collapseBtn: Button
+    private var extraRows: List<View> = emptyList()
+    private var collapsed = false
+
+    // đồng hồ chạy: dừng khi tạm dừng, chạy tiếp khi tiếp tục
+    private val ui = Handler(Looper.getMainLooper())
+    private var lastState = GestureRunner.State.IDLE
+    private var lastRunId = 0
+    private var elapsedMs = 0L
+    private var markAt = 0L
+    private var frozenRemaining = 0L
+    private var endedFinished: Boolean? = null
+    private val tick = object : Runnable {
+        override fun run() {
+            if (panel == null || runner.state != GestureRunner.State.RUNNING) return
+            refreshState()
+            ui.postDelayed(this, 1000L)
+        }
+    }
 
     // ---------- hiển thị / ẩn ----------
 
@@ -71,11 +96,12 @@ class OverlayController(
         wm.addView(v, lp)
         panel = v
         panelLp = lp
-        runner.onStateChanged = { refreshState() }
+        runner.onStateChanged = { onRunnerState() }
         refreshState()
     }
 
     fun hide() {
+        stopTicking()
         runner.onStateChanged = null
         runner.stop()
         stopEdit()
@@ -117,7 +143,22 @@ class OverlayController(
                 }
             })
         }
-        root.addView(headerView)
+        collapseBtn = button("▾ Thu gọn") { toggleCollapsed() }
+        val headerRow = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(headerView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(collapseBtn)
+        }
+        root.addView(headerRow)
+
+        timeView = TextView(service).apply {
+            setTextColor(0xFFB2FF59.toInt())
+            textSize = 12f
+            setPadding(dpi(6), 0, dpi(6), dpi(4))
+            visibility = View.GONE
+        }
+        root.addView(timeView)
 
         pauseBtn = button("⏸ Tạm dừng") { togglePause() }
         frameBtn = button("Khung") { toggleEdit(EditView.Mode.FRAME) }
@@ -132,14 +173,20 @@ class OverlayController(
             setPadding(dpi(6), 0, dpi(4), 0)
         }
 
-        root.addView(row(
+        val testRow = row(
             button("Vẽ thử") { runDrawTest() },
             button("Thử nút") { runButtonTest() },
             button("Thử lớp") { runLayerTest() }
-        ))
-        root.addView(row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { runner.stop() }))
-        root.addView(row(frameBtn, button("Ẩn") { hide() }))
-        root.addView(row(groupLabel, *groupBtns.values.toTypedArray()))
+        )
+        val runRow = row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { runner.stop() })
+        val frameRow = row(frameBtn, button("Ẩn") { hide() })
+        val groupRow = row(groupLabel, *groupBtns.values.toTypedArray())
+        root.addView(testRow)
+        root.addView(runRow)
+        root.addView(frameRow)
+        root.addView(groupRow)
+        extraRows = listOf(testRow, frameRow, groupRow)
+        applyCollapsed()
         return root
     }
 
@@ -179,6 +226,89 @@ class OverlayController(
         }
         headerView.text = "⠿ AutoDraw · $s"
         pauseBtn.text = if (runner.state == GestureRunner.State.PAUSED) "▶ Tiếp tục" else "⏸ Tạm dừng"
+
+        val now = SystemClock.elapsedRealtime()
+        val info: String? = when (runner.state) {
+            GestureRunner.State.RUNNING -> {
+                val el = elapsedMs + (now - markAt)
+                val rem = currentRemaining(el)
+                "⏱ Còn ${formatDuration(rem)} · xong lúc ${clock(System.currentTimeMillis() + rem)}\n" +
+                    "Đã chạy ${formatDuration(el)}"
+            }
+            GestureRunner.State.PAUSED ->
+                "⏸ Đã dừng giờ · còn ${formatDuration(frozenRemaining)}\nĐã chạy ${formatDuration(elapsedMs)}"
+            GestureRunner.State.IDLE -> when (endedFinished) {
+                true -> "✅ Hoàn thành · mất ${formatDuration(elapsedMs)}"
+                false -> "⏹ Đã dừng · đã chạy ${formatDuration(elapsedMs)}"
+                null -> null
+            }
+        }
+        timeView.visibility = if (info == null) View.GONE else View.VISIBLE
+        timeView.text = info ?: ""
+    }
+
+    /** Theo dõi đổi trạng thái của runner để chạy / dừng / chạy tiếp đồng hồ. */
+    private fun onRunnerState() {
+        val now = SystemClock.elapsedRealtime()
+        when (runner.state) {
+            GestureRunner.State.RUNNING -> {
+                if (runner.runId != lastRunId) {
+                    lastRunId = runner.runId
+                    elapsedMs = 0L
+                    endedFinished = null
+                }
+                markAt = now
+                startTicking()
+            }
+            GestureRunner.State.PAUSED -> {
+                if (lastState == GestureRunner.State.RUNNING) elapsedMs += now - markAt
+                markAt = now
+                frozenRemaining = currentRemaining(elapsedMs)
+                stopTicking()
+            }
+            GestureRunner.State.IDLE -> {
+                if (lastState == GestureRunner.State.RUNNING) elapsedMs += now - markAt
+                endedFinished = runner.finished
+                stopTicking()
+            }
+        }
+        lastState = runner.state
+        refreshState()
+    }
+
+    /** Thời gian còn lại, nhân hệ số tốc độ thực tế so với ước tính (sau 30 giây đầu) cho sát hơn. */
+    private fun currentRemaining(elapsed: Long): Long {
+        val rem = runner.remainingMs()
+        val done = runner.totalMs - rem
+        val ratio = if (done > 30_000L) (elapsed.toDouble() / done).coerceIn(0.5, 3.0) else 1.0
+        return (rem * ratio).toLong()
+    }
+
+    private fun startTicking() {
+        ui.removeCallbacks(tick)
+        ui.postDelayed(tick, 1000L)
+    }
+
+    private fun stopTicking() = ui.removeCallbacks(tick)
+
+    private fun clock(t: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(t))
+
+    // ---------- thu gọn menu ----------
+
+    private fun toggleCollapsed() {
+        if (!collapsed) stopEdit() // lưu phần đang căn trước khi ẩn các nút
+        collapsed = !collapsed
+        applyCollapsed()
+    }
+
+    private fun applyCollapsed() {
+        for (v in extraRows) v.visibility = if (collapsed) View.GONE else View.VISIBLE
+        collapseBtn.text = if (collapsed) "▸ Mở" else "▾ Thu gọn"
+        val p = panel
+        val lp = panelLp
+        if (p != null && lp != null) {
+            try { wm.updateViewLayout(p, lp) } catch (_: IllegalArgumentException) { }
+        }
     }
 
     private fun refreshLabels() {
@@ -227,7 +357,8 @@ class OverlayController(
         val detail = ImageStore.detail(service)
         toast("Đang xử lý ảnh…")
         Thread {
-            val plan = ImagePlanner.plan(bmp, px.width() / px.height(), detail)
+            val rows = ImagePlanner.effectiveRows(ImageStore.progressive(service), px.height())
+            val plan = ImagePlanner.plan(bmp, px.width() / px.height(), detail, rows)
             val steps = DrawPlan.toSteps(plan, cal, w, h, px)
             val minutes = (DrawPlan.estimateMs(steps) / 60000.0).let { Math.round(it).coerceAtLeast(1L) }
             Handler(Looper.getMainLooper()).post {
