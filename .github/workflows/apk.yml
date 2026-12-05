@@ -17,3 +17,4 @@ jobs:
         with:
           name: AutoDraw-apk
           path: app/build/outputs/apk/debug/*.apk
+          
