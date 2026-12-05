@@ -7,11 +7,20 @@ import android.graphics.PointF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.autodraw.app.image.ImagePlanner
 
 /** Một bước thao tác tự động. Toạ độ tính bằng pixel màn hình. */
 sealed class Step {
     data class Tap(val x: Float, val y: Float) : Step()
-    data class Stroke(val points: List<PointF>, val durationMs: Long) : Step()
+    /** [seg]/[rgb] chỉ có ở nét vẽ ảnh thật: dùng để bảng xem trước tô dần phần đã vẽ xong. */
+    data class Stroke(
+        val points: List<PointF>,
+        val durationMs: Long,
+        val seg: ImagePlanner.Seg? = null,
+        val rgb: Int = 0,
+        /** Số hàng lưới mà nét này phủ (nét cọ to phủ nhiều hàng). */
+        val rows: Int = 1
+    ) : Step()
     data class Wait(val ms: Long) : Step()
 }
 
@@ -42,6 +51,9 @@ class GestureRunner(private val service: AccessibilityService) {
     var state: State = State.IDLE
         private set
     var onStateChanged: ((State) -> Unit)? = null
+
+    /** Gọi (main thread) mỗi khi một bước chạy xong thành công. */
+    var onStepCompleted: ((Step) -> Unit)? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<Step>()
@@ -170,6 +182,7 @@ class GestureRunner(private val service: AccessibilityService) {
         if (gen == generation) {
             if (success) {
                 retries = 0
+                onStepCompleted?.invoke(step)
             } else if (retries < MAX_RETRIES) {
                 retries++
                 queue.addFirst(step)
