@@ -67,26 +67,14 @@ object ImageStore {
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("draw_settings", Context.MODE_PRIVATE)
 
-    /** 0 = Thô, 1 = Vừa, 2 = Mịn. */
-    fun detail(ctx: Context): Int = prefs(ctx).getInt("detail", 1).coerceIn(0, 2)
+    /** Cố định: Mịn. */
+    fun detail(ctx: Context): Int = 2
 
-    fun setDetail(ctx: Context, d: Int) {
-        prefs(ctx).edit().putInt("detail", d.coerceIn(0, 2)).apply()
-    }
+    /** Cố định: vẽ toàn bộ ảnh, giữ tỉ lệ. */
+    fun fit(ctx: Context): Int = ImagePlanner.FIT_WHOLE
 
-    /** Cách đặt ảnh vào khung: 0 = lấp đầy (cắt), 1 = toàn bộ ảnh (mặc định), 2 = kéo giãn. */
-    fun fit(ctx: Context): Int = prefs(ctx).getInt("fit", ImagePlanner.FIT_WHOLE).coerceIn(0, 2)
-
-    fun setFit(ctx: Context, f: Int) {
-        prefs(ctx).edit().putInt("fit", f.coerceIn(0, 2)).apply()
-    }
-
-    /** Kiểu nét: 0 = thủ công (tự chỉnh cỡ cọ), 1 = tự động theo ảnh (mặc định). */
-    fun strokeAuto(ctx: Context): Boolean = prefs(ctx).getInt("stroke_mode", 1) == 1
-
-    fun setStrokeAuto(ctx: Context, auto: Boolean) {
-        prefs(ctx).edit().putInt("stroke_mode", if (auto) 1 else 0).apply()
-    }
+    /** Cố định: nét thủ công. */
+    fun strokeAuto(ctx: Context): Boolean = false
 
     /** Cỡ cọ (px) khi kéo thanh cỡ cọ về đầu phải; dùng để quy đổi cỡ cọ cần thiết ra vị trí thanh trượt. */
     const val BRUSH_MAX_MIN = 20
