@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.autodraw.app.config.Calibration
@@ -18,6 +19,10 @@ import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
 import com.autodraw.app.service.AutoDrawService
 import com.autodraw.app.service.DrawPlan
+import com.autodraw.app.service.formatDuration
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
 
@@ -25,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var preview: ImageView
     private lateinit var info: TextView
     private lateinit var detailBtn: Button
+    private lateinit var progLabel: TextView
     private var planVersion = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,6 +83,24 @@ class MainActivity : Activity() {
         }
         column.addView(detailBtn)
 
+        progLabel = text("", 13f)
+        column.addView(progLabel)
+        column.addView(SeekBar(this).apply {
+            max = ImageStore.MAX_PROGRESSIVE
+            progress = ImageStore.progressive(this@MainActivity)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, value: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        ImageStore.setProgressive(this@MainActivity, value)
+                        updateProgLabel()
+                    }
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
+            })
+        })
+
         info = text("", 13f)
         column.addView(info)
         preview = ImageView(this).apply {
@@ -100,6 +124,8 @@ class MainActivity : Activity() {
                     "• Mở HiPaint, dùng bảng nổi: \"Khung\" căn vùng canvas, \"Căn nút\" kéo dấu + vào đúng nút, " +
                     "\"Vẽ thử\" / \"Thử nút\" để kiểm tra.\n" +
                     "• Chọn ảnh ở đây, xem trước bản gom màu, rồi bấm \"🎨 Vẽ ảnh\" trên bảng nổi.\n" +
+                    "• Thanh Progressive (0–8640p): độ phân giải theo số hàng; càng cao càng nét nhưng càng lâu. 0 = tự động theo Độ chi tiết.\n" +
+                    "• Bảng nổi hiện thời gian còn lại và giờ xong; Tạm dừng thì giờ dừng, Tiếp tục thì giờ chạy tiếp. Nút \"Thu gọn\" ẩn bớt nút.\n" +
                     "• Trước khi vẽ: chọn bút, màu đang là mặc định (H=S=V=0), cỡ cọ vừa bằng chiều cao một hàng " +
                     "(xem số px ở phần xem trước), canvas trống.\n" +
                     "• Đặt bảng nổi ở chỗ không che canvas (kéo bằng dòng chữ AutoDraw).",
@@ -132,6 +158,7 @@ class MainActivity : Activity() {
     /** Xử lý ảnh đã chọn ở luồng nền và hiện bản gom màu + số nét + thời gian ước tính. */
     private fun refreshPreview() {
         detailBtn.text = "Độ chi tiết: ${ImagePlanner.DETAIL_NAMES[ImageStore.detail(this)]} (bấm để đổi)"
+        updateProgLabel()
         val ctx = applicationContext
         val my = ++planVersion
         info.text = "Đang xử lý ảnh…"
@@ -149,11 +176,14 @@ class MainActivity : Activity() {
                 val cal = Calibration(ctx)
                 val c = cal.canvas()
                 val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
-                val plan = ImagePlanner.plan(bmp, px.width() / px.height(), ImageStore.detail(ctx))
+                val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height())
+                val plan = ImagePlanner.plan(bmp, px.width() / px.height(), ImageStore.detail(ctx), rows)
                 val steps = DrawPlan.toSteps(plan, cal, w, h, px)
-                val minutes = Math.round(DrawPlan.estimateMs(steps) / 60000.0).coerceAtLeast(1L)
+                val ms = DrawPlan.estimateMs(steps)
+                val finish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + ms))
                 val rowPx = (px.height() / plan.gridH).toInt()
-                val msg = "${plan.strokeCount} nét, ${plan.colors.size} màu, khoảng $minutes phút. " +
+                val msg = "${plan.strokeCount} nét, ${plan.colors.size} màu, lưới ${plan.gridW}×${plan.gridH}\n" +
+                    "⏱ Thời gian ước tính: ${formatDuration(ms)} (bấm vẽ ngay thì xong lúc $finish)\n" +
                     "Mỗi hàng cao ~$rowPx px. Vùng xám nhạt = giấy trắng, không vẽ."
                 runOnUiThread {
                     if (my == planVersion) {
@@ -163,6 +193,19 @@ class MainActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    /** Hiện giá trị Progressive đã chọn và số hàng thực tế sẽ dùng (bị chặn bởi canvas / bộ nhớ). */
+    private fun updateProgLabel() {
+        val lim = ImageStore.progressive(this)
+        progLabel.text = if (lim == 0) {
+            "Progressive: 0 (tự động theo Độ chi tiết)"
+        } else {
+            val (_, h) = Screen.realSize(this)
+            val c = Calibration(this).canvas()
+            val eff = ImagePlanner.effectiveRows(lim, (c.bottom - c.top) * h)
+            "Progressive: ${lim}p → vẽ thực tế $eff hàng" + (if (eff < lim) " (đã chặn ở mức tối đa của canvas/máy)" else "")
+        }
     }
 
     override fun onResume() {
