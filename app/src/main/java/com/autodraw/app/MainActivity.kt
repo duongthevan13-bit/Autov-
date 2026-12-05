@@ -2,9 +2,15 @@ package com.autodraw.app
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
@@ -29,42 +35,92 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var preview: ImageView
     private lateinit var info: TextView
-    private lateinit var detailBtn: Button
-    private lateinit var fitBtn: Button
-    private lateinit var strokeBtn: Button
-    private lateinit var brushLabel: TextView
     private lateinit var progLabel: TextView
     private var planVersion = 0
+
+    private val teal = 0xFF00897B.toInt()
+    private val ink = 0xFF263238.toInt()
+    private val muted = 0xFF607D8B.toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
 
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(px(20), px(24), px(20), px(24))
+        fun shape(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius * dp
+            if (stroke != null) setStroke(px(1), stroke)
         }
-        fun text(s: String, size: Float, bold: Boolean = false) = TextView(this).apply {
+
+        fun lp(top: Int = 0) = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = px(top) }
+
+        fun text(s: String, size: Float, bold: Boolean = false, color: Int = ink) = TextView(this).apply {
             text = s
             textSize = size
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, px(6), 0, px(6))
+            setTextColor(color)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
         }
-        fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
-            text = label
+
+        fun card(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = shape(Color.WHITE, 16, 0xFFDDE6E3.toInt())
+            setPadding(px(16), px(14), px(16), px(16))
+            elevation = px(2).toFloat()
+            layoutParams = lp(12)
+        }
+
+        fun stepBtn(num: String, label: String, filled: Boolean, onClick: () -> Unit) = Button(this).apply {
+            text = "$num   $label"
             isAllCaps = false
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setTextColor(if (filled) Color.WHITE else teal)
+            background = if (filled) shape(teal, 14) else shape(Color.WHITE, 14, teal)
+            stateListAnimator = null
+            minHeight = px(54)
+            minimumHeight = px(54)
+            setPadding(px(18), 0, px(18), 0)
+            layoutParams = lp(10)
             setOnClickListener { onClick() }
         }
 
-        column.addView(text("AutoDraw", 26f, true))
-        status = text("", 15f, true)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(18), px(20), px(18), px(28))
+        }
+
+        // Đầu trang: hình app + tên.
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_logo)
+            layoutParams = LinearLayout.LayoutParams(px(60), px(60))
+        })
+        val titles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(14), 0, 0, 0)
+        }
+        titles.addView(text("AutoDraw", 26f, true))
+        titles.addView(text("Vẽ ảnh tự động trong HiPaint", 13f, false, muted))
+        header.addView(titles)
+        column.addView(header)
+
+        status = text("", 14f, true).apply {
+            setPadding(px(14), px(8), px(14), px(8))
+            layoutParams = lp(14)
+        }
         column.addView(status)
 
-        column.addView(btn("1. Bật dịch vụ trợ năng") {
+        column.addView(stepBtn("1", "Bật dịch vụ trợ năng", true) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
-        column.addView(btn("2. Hiện bảng điều khiển nổi") {
+        column.addView(stepBtn("2", "Hiện bảng điều khiển nổi", true) {
             val overlay = AutoDrawService.instance?.overlay
             if (overlay == null) {
                 Toast.makeText(this, "Hãy bật dịch vụ trợ năng AutoDraw trước", Toast.LENGTH_LONG).show()
@@ -73,51 +129,27 @@ class MainActivity : Activity() {
                 moveTaskToBack(true)
             }
         })
-        column.addView(btn("3. Chọn ảnh") {
+        column.addView(stepBtn("3", "Chọn ảnh", true) {
             val i = Intent(Intent.ACTION_GET_CONTENT).apply {
                 type = "image/*"
                 addCategory(Intent.CATEGORY_OPENABLE)
             }
             startActivityForResult(Intent.createChooser(i, "Chọn ảnh"), REQ_IMAGE)
         })
-        detailBtn = btn("") {
-            ImageStore.setDetail(this, (ImageStore.detail(this) + 1) % 3)
-            refreshPreview()
-        }
-        column.addView(detailBtn)
-        fitBtn = btn("") {
-            ImageStore.setFit(this, (ImageStore.fit(this) + 1) % ImagePlanner.FIT_NAMES.size)
-            refreshPreview()
-        }
-        column.addView(fitBtn)
-        strokeBtn = btn("") {
-            ImageStore.setStrokeAuto(this, !ImageStore.strokeAuto(this))
-            refreshPreview()
-        }
-        column.addView(strokeBtn)
-        brushLabel = text("", 13f)
-        column.addView(brushLabel)
-        column.addView(SeekBar(this).apply {
-            max = ImageStore.BRUSH_MAX_LIMIT - ImageStore.BRUSH_MAX_MIN
-            progress = ImageStore.brushMaxPx(this@MainActivity) - ImageStore.BRUSH_MAX_MIN
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar, value: Int, fromUser: Boolean) {
-                    if (fromUser) {
-                        ImageStore.setBrushMaxPx(this@MainActivity, value + ImageStore.BRUSH_MAX_MIN)
-                        updateBrushLabel()
-                    }
-                }
 
-                override fun onStartTrackingTouch(sb: SeekBar) = Unit
-                override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
-            })
+        // Thẻ cài đặt: chỉ còn Progressive (các mục khác đã cố định).
+        val settings = card()
+        settings.addView(text("Cài đặt vẽ", 16f, true))
+        settings.addView(text("Độ chi tiết: Mịn · Khung: Toàn bộ ảnh · Nét: Thủ công (cố định)", 12f, false, muted).apply {
+            setPadding(0, px(2), 0, px(8))
         })
-
         progLabel = text("", 13f)
-        column.addView(progLabel)
-        column.addView(SeekBar(this).apply {
+        settings.addView(progLabel)
+        settings.addView(SeekBar(this).apply {
             max = ImageStore.MAX_PROGRESSIVE
             progress = ImageStore.progressive(this@MainActivity)
+            progressTintList = ColorStateList.valueOf(teal)
+            thumbTintList = ColorStateList.valueOf(teal)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar, value: Int, fromUser: Boolean) {
                     if (fromUser) {
@@ -130,45 +162,65 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
             })
         })
+        column.addView(settings)
 
-        info = text("", 13f)
-        column.addView(info)
+        // Thẻ xem trước.
+        val previewCard = card()
+        previewCard.addView(text("Xem trước", 16f, true))
         preview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             adjustViewBounds = true
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(340))
+            background = shape(0xFFF3F6F5.toInt(), 12)
+            setPadding(px(6), px(6), px(6), px(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(300)).apply {
+                topMargin = px(10)
+            }
         }
-        column.addView(preview)
+        previewCard.addView(preview)
+        info = text("", 13f, false, muted).apply { setPadding(0, px(10), 0, 0) }
+        previewCard.addView(info)
+        column.addView(previewCard)
 
-        column.addView(btn("Đặt lại toạ độ về mặc định") {
+        column.addView(stepBtn("↺", "Đặt lại toạ độ về mặc định", false) {
             Calibration(this).reset()
             Toast.makeText(this, "Đã đặt lại toạ độ", Toast.LENGTH_SHORT).show()
             refreshPreview()
-        })
+        }.apply { layoutParams = lp(16) })
 
-        column.addView(
-            text(
-                "Cách dùng:\n" +
-                    "• Bật dịch vụ AutoDraw trong Cài đặt trợ năng (không cần quyền \"hiển thị trên ứng dụng khác\").\n" +
-                    "• Nếu Android chặn: Cài đặt → Ứng dụng → AutoDraw → ⋮ → \"Cho phép cài đặt bị hạn chế\", rồi bật lại.\n" +
-                    "• Mở HiPaint, dùng bảng nổi: \"Khung\" căn vùng canvas, \"Căn nút\" kéo dấu + vào đúng nút, " +
-                    "\"Vẽ thử\" / \"Thử nút\" để kiểm tra.\n" +
-                    "• Chọn ảnh ở đây, xem trước bản gom màu, rồi bấm \"🎨 Vẽ ảnh\" trên bảng nổi.\n" +
-                    "• Khung vẽ: \"Toàn bộ ảnh\" (mặc định) vẽ trọn cả ảnh, giữ tỉ lệ, phần dư để trống; \"Kéo giãn\" vẽ kín khung (có thể méo); \"Lấp đầy\" cắt rìa ảnh cho kín khung.\n" +
-                    "• Xem ngoài app: trên bảng nổi bấm \"👁 Xem\" để hiện cửa sổ nhỏ (kéo được, ⤢ đổi cỡ, ◐ đổi độ mờ, chạm vào để xem tranh hoàn chỉnh) — phần đã vẽ xong được tô màu dần theo thời gian thực. \"Bóng\" phủ mờ ảnh lên đúng khung canvas để kiểm tra vị trí trước khi vẽ (tự tắt khi bắt đầu vẽ). \"Ảnh: …\" đổi nhanh kiểu khung vẽ.\n" +
-                    "• Thanh Progressive (0–8640p): độ phân giải theo số hàng; càng cao càng nét nhưng càng lâu. 0 = tự động theo Độ chi tiết.\n" +
-                    "• Bảng nổi hiện thời gian còn lại và giờ xong; Tạm dừng thì giờ dừng, Tiếp tục thì giờ chạy tiếp. Nút \"Thu gọn\" ẩn bớt nút.\n" +
-                    "• Nét bút \"Tự động\": app tự chỉnh cỡ cọ theo ảnh (cọ to cho mảng màu phẳng, cọ nhỏ cho viền/chi tiết). " +
-                    "Cần đặt đúng \"Cỡ cọ tối đa\": bấm \"Thử cọ\", đo bề dày 4 nét, so với số dự kiến rồi chỉnh. " +
-                    "Chế độ \"Thủ công\": tự chỉnh cỡ cọ vừa bằng chiều cao một hàng (xem số px ở phần xem trước).\n" +
-                    "• Trước khi vẽ: chọn bút, màu đang là mặc định (H=S=V=0), canvas trống.\n" +
-                    "• Đặt bảng nổi ở chỗ không che canvas (kéo bằng dòng chữ AutoDraw).",
-                14f
-            )
-        )
+        // Hướng dẫn: bấm tiêu đề để mở / đóng.
+        val guide = card()
+        val guideBody = text(
+            "• Bật dịch vụ AutoDraw trong Cài đặt trợ năng.\n" +
+                "• Nếu Android chặn: Cài đặt → Ứng dụng → AutoDraw → ⋮ → \"Cho phép cài đặt bị hạn chế\", rồi bật lại.\n" +
+                "• Mở HiPaint, dùng bảng nổi. Bảng có 4 nhóm, bấm tên nhóm để mở:\n" +
+                "   🧪 Thử: Vẽ thử, Thử nút, Thử lớp, Thử cọ.\n" +
+                "   🎨 Vẽ: Vẽ ảnh, Tạm dừng, Dừng.\n" +
+                "   👁 Xem: Xem, Bóng, Khung (căn vùng canvas), Ẩn.\n" +
+                "   🎯 Căn: Công cụ, Màu, Lớp (kéo dấu + vào đúng nút).\n" +
+                "• Chọn ảnh ở đây, xem trước bản gom màu, rồi bấm \"Vẽ ảnh\" trong nhóm Vẽ.\n" +
+                "• \"Xem\" hiện cửa sổ nhỏ theo dõi tiến độ; \"Bóng\" phủ mờ ảnh lên khung canvas để kiểm tra vị trí.\n" +
+                "• Progressive: số hàng của lưới vẽ; càng cao càng nét nhưng càng lâu. 0 = tự động.\n" +
+                "• Ảnh nền đen (logo trắng trên nền đen) sẽ coi nền đen là giấy: chỉ vẽ phần sáng.\n" +
+                "• Trước khi vẽ: chọn bút, màu mặc định (H=S=V=0), canvas trống và nền đúng màu của ảnh.",
+            13f, false, muted
+        ).apply {
+            setPadding(0, px(8), 0, 0)
+            visibility = View.GONE
+        }
+        val guideTitle = text("Cách dùng  ▸", 16f, true).apply {
+            setOnClickListener {
+                val open = guideBody.visibility != View.VISIBLE
+                guideBody.visibility = if (open) View.VISIBLE else View.GONE
+                text = if (open) "Cách dùng  ▾" else "Cách dùng  ▸"
+            }
+        }
+        guide.addView(guideTitle)
+        guide.addView(guideBody)
+        column.addView(guide)
 
         setContentView(ScrollView(this).apply {
             fitsSystemWindows = true
+            setBackgroundColor(0xFFF3F6F5.toInt())
             addView(column)
         })
         refreshPreview()
@@ -191,10 +243,6 @@ class MainActivity : Activity() {
 
     /** Xử lý ảnh đã chọn ở luồng nền và hiện bản gom màu + số nét + thời gian ước tính. */
     private fun refreshPreview() {
-        detailBtn.text = "Độ chi tiết: ${ImagePlanner.DETAIL_NAMES[ImageStore.detail(this)]} (bấm để đổi)"
-        strokeBtn.text = "Nét bút: " + (if (ImageStore.strokeAuto(this)) "Tự động theo ảnh" else "Thủ công") + " (bấm để đổi)"
-        updateBrushLabel()
-        fitBtn.text = "Khung vẽ: ${ImagePlanner.FIT_NAMES[ImageStore.fit(this)]} (bấm để đổi)"
         updateProgLabel()
         val ctx = applicationContext
         val my = ++planVersion
@@ -209,38 +257,40 @@ class MainActivity : Activity() {
                     }
                 }
             } else {
-                val (w, h) = Screen.realSize(ctx)
-                val cal = Calibration(ctx)
-                val c = cal.canvas()
-                val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
-                val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height())
-                val plan = ImagePlanner.plan(bmp, px.width() / px.height(), ImageStore.detail(ctx), rows, ImageStore.fit(ctx))
-                val steps = DrawPlan.toSteps(plan, cal, w, h, px, ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx))
-                val ms = DrawPlan.estimateMs(steps)
-                val finish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + ms))
-                val rowPx = (px.height() / plan.gridH).toInt()
-                val msg = "${DrawPlan.drawStrokeCount(steps)} nét, ${plan.colors.size} màu, lưới ${plan.gridW}×${plan.gridH}\n" +
-                    "⏱ Thời gian ước tính: ${formatDuration(ms)} (bấm vẽ ngay thì xong lúc $finish)\n" +
-                    "Mỗi hàng cao ~$rowPx px. Vùng xám nhạt = giấy trắng, không vẽ."
-                runOnUiThread {
-                    if (my == planVersion) {
-                        preview.setImageBitmap(plan.preview)
-                        info.text = msg
+                try {
+                    val (w, h) = Screen.realSize(ctx)
+                    val cal = Calibration(ctx)
+                    val c = cal.canvas()
+                    val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
+                    val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height())
+                    val plan = ImagePlanner.plan(bmp, px.width() / px.height(), ImageStore.detail(ctx), rows, ImageStore.fit(ctx))
+                    val steps = DrawPlan.toSteps(plan, cal, w, h, px, ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx))
+                    val ms = DrawPlan.estimateMs(steps)
+                    val finish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + ms))
+                    val rowPx = (px.height() / plan.gridH).toInt()
+                    val msg = "${DrawPlan.drawStrokeCount(steps)} nét, ${plan.colors.size} màu, lưới ${plan.gridW}×${plan.gridH}\n" +
+                        "⏱ Ước tính: ${formatDuration(ms)} (vẽ ngay thì xong lúc $finish)\n" +
+                        "Mỗi hàng cao ~$rowPx px. Vùng xám nhạt = giấy, không vẽ."
+                    runOnUiThread {
+                        if (my == planVersion) {
+                            preview.setImageBitmap(plan.preview)
+                            info.text = msg
+                        }
+                    }
+                } catch (e: Throwable) {
+                    runOnUiThread {
+                        if (my == planVersion) info.text = "Lỗi xử lý ảnh (có thể thiếu RAM): giảm Progressive."
                     }
                 }
             }
         }.start()
     }
 
-    private fun updateBrushLabel() {
-        brushLabel.text = "Cỡ cọ tối đa: ${ImageStore.brushMaxPx(this)} px (bề dày nét khi kéo thanh cỡ cọ về hết bên phải; dùng \"Thử cọ\" trên bảng nổi để đo)"
-    }
-
     /** Hiện giá trị Progressive đã chọn và số hàng thực tế sẽ dùng (bị chặn bởi canvas / bộ nhớ). */
     private fun updateProgLabel() {
         val lim = ImageStore.progressive(this)
         progLabel.text = if (lim == 0) {
-            "Progressive: 0 (tự động theo Độ chi tiết)"
+            "Progressive: 0 (tự động)"
         } else {
             val (_, h) = Screen.realSize(this)
             val c = Calibration(this).canvas()
@@ -253,6 +303,11 @@ class MainActivity : Activity() {
         super.onResume()
         val on = AutoDrawService.instance != null
         status.text = if (on) "✅ Dịch vụ trợ năng: ĐANG BẬT" else "⚠️ Dịch vụ trợ năng: CHƯA BẬT"
+        status.setTextColor(if (on) 0xFF1B5E20.toInt() else 0xFFE65100.toInt())
+        status.background = GradientDrawable().apply {
+            setColor(if (on) 0xFFE0F2F1.toInt() else 0xFFFFF3E0.toInt())
+            cornerRadius = 12 * resources.displayMetrics.density
+        }
     }
 
     private companion object {
