@@ -1,0 +1,127 @@
+package com.autodraw.app.config
+
+import android.content.Context
+import android.graphics.PointF
+import android.graphics.RectF
+
+/** Kích thước màn hình tham chiếu (Redmi 14C) dùng để suy ra toạ độ mặc định theo tỉ lệ. */
+const val REF_W = 720f
+const val REF_H = 1640f
+
+/** Nhóm điểm căn. Khi căn nút chỉ hiện một nhóm để các dấu + không chồng lên nhau. */
+enum class Group(val label: String, val short: String, val hint: String) {
+    TOOLS("Công cụ & Cọ", "Công cụ", "Màn hình vẽ chính; mở hàng loại cọ"),
+    COLOR("Bảng màu HSVA", "Màu", "Hãy mở bảng màu trong HiPaint trước"),
+    LAYERS("Bảng Lớp", "Lớp", "Mở bảng Lớp (và menu ⚙ của lớp) trong HiPaint")
+}
+
+/**
+ * Các điểm cần căn trên giao diện HiPaint. Toạ độ mặc định lấy từ ảnh chụp mẫu (720x1640),
+ * được lưu dưới dạng TỈ LỆ (0..1) của màn hình nên đổi máy/độ phân giải vẫn dùng được.
+ */
+enum class Target(
+    val short: String,
+    val label: String,
+    refX: Float,
+    refY: Float,
+    vararg groupsIn: Group
+) {
+    // ----- Nhóm 1: thanh công cụ & cọ -----
+    TOOL_PEN("Bút", "Công cụ: bút", 96f, 1420f, Group.TOOLS),
+    TOOL_ERASER("Tẩy", "Công cụ: tẩy", 184f, 1420f, Group.TOOLS),
+    TOOL_SMUDGE("Nhòe", "Công cụ: làm nhòe", 272f, 1420f, Group.TOOLS),
+    TOOL_SELECT("Chọn", "Công cụ: chọn vùng", 360f, 1420f, Group.TOOLS),
+    TOOL_BUCKET("Xô", "Công cụ: tô màu", 448f, 1420f, Group.TOOLS),
+    BTN_COLOR("Màu", "Nút mở bảng màu", 544f, 1420f, Group.TOOLS),
+    BTN_LAYERS("Lớp", "Nút mở bảng lớp", 624f, 1420f, Group.TOOLS),
+    BRUSH_TYPE_FIRST("Cọ1", "Loại cọ đầu tiên (hàng trên thanh công cụ)", 96f, 1288f, Group.TOOLS),
+    BRUSH_TYPE_LAST("Cọ7", "Loại cọ thứ 7 (cuối hàng)", 624f, 1288f, Group.TOOLS),
+    BRUSH_SIZE_MIN("Cỡ-", "Thanh cỡ cọ: đầu trái", 60f, 1192f, Group.TOOLS),
+    BRUSH_SIZE_MAX("Cỡ+", "Thanh cỡ cọ: đầu phải", 576f, 1192f, Group.TOOLS),
+
+    // ----- Nhóm 2: bảng màu HSVA -----
+    HUE_MIN("H-", "Thanh H: đầu trái", 224f, 755f, Group.COLOR),
+    HUE_MAX("H+", "Thanh H: đầu phải", 534f, 755f, Group.COLOR),
+    SAT_MIN("S-", "Thanh S: đầu trái", 224f, 823f, Group.COLOR),
+    SAT_MAX("S+", "Thanh S: đầu phải", 534f, 823f, Group.COLOR),
+    VAL_MIN("V-", "Thanh V: đầu trái", 224f, 891f, Group.COLOR),
+    VAL_MAX("V+", "Thanh V: đầu phải", 534f, 891f, Group.COLOR),
+    ALPHA_MIN("A-", "Thanh A: đầu trái", 224f, 951f, Group.COLOR),
+    ALPHA_MAX("A+", "Thanh A: đầu phải", 534f, 951f, Group.COLOR),
+
+    // ----- Nhóm 3: lớp (dùng chung điểm "đóng bảng" với nhóm màu) -----
+    /** Chip lớp 1 ở thanh dưới cùng. Chip n nằm cách nhau đều đặn; nút "+" luôn nằm ngay sau chip cuối. */
+    LAYER_CHIP_1("Lớp1", "Chip lớp 1 (thanh dưới cùng)", 96f, 1564f, Group.LAYERS),
+    LAYER_CHIP_2("Lớp2", "Vị trí chip lớp 2 (khoảng cách giữa các chip)", 224f, 1564f, Group.LAYERS),
+    LAYER_PANEL_ADD("+", "Nút + trong bảng Lớp (thêm lớp)", 520f, 343f, Group.LAYERS),
+    LAYER_ROW_1("Hàng1", "Hàng lớp 1 trong bảng Lớp", 520f, 459f, Group.LAYERS),
+    LAYER_ROW_2("Hàng2", "Vị trí hàng lớp 2 (khoảng cách giữa các hàng)", 520f, 587f, Group.LAYERS),
+    LAYER_GEAR("⚙", "Bánh răng tuỳ chọn của lớp 1", 663f, 459f, Group.LAYERS),
+    LAYER_MENU_MERGE("Hợp", "Menu lớp: Hợp với lớp dưới", 440f, 811f, Group.LAYERS),
+    LAYER_MENU_CLIP("Cắt", "Menu lớp: Mặt nạ Cắt", 440f, 907f, Group.LAYERS),
+    LAYER_MENU_LOCK("Khoá", "Menu lớp: Khoá độ mờ", 440f, 1003f, Group.LAYERS),
+    LAYER_OPACITY_MIN("Mờ-", "Thanh Độ mờ lớp: đầu trái (0%)", 280f, 1157f, Group.LAYERS),
+    LAYER_OPACITY_MAX("Mờ+", "Thanh Độ mờ lớp: đầu phải (100%)", 584f, 1157f, Group.LAYERS),
+
+    /** Chạm vào vùng trống (tối, không phải canvas) để đóng popup khi bấm lại icon không đóng được. */
+    CLOSE_EMPTY("Đóng", "Vùng trống để đóng bảng/popup", 50f, 250f, Group.COLOR, Group.LAYERS);
+
+    val groups: Set<Group> = groupsIn.toSet()
+    val defaultFx: Float = refX / REF_W
+    val defaultFy: Float = refY / REF_H
+}
+
+/** Lưu/đọc cấu hình toạ độ (tỉ lệ 0..1 của màn hình) bằng SharedPreferences. */
+class Calibration(context: Context) {
+    private val prefs = context.applicationContext
+        .getSharedPreferences("calibration", Context.MODE_PRIVATE)
+
+    fun point(t: Target): PointF = PointF(
+        prefs.getFloat("${t.name}_x", t.defaultFx),
+        prefs.getFloat("${t.name}_y", t.defaultFy)
+    )
+
+    fun setPoint(t: Target, fx: Float, fy: Float) {
+        prefs.edit().putFloat("${t.name}_x", fx).putFloat("${t.name}_y", fy).apply()
+    }
+
+    /** Vị trí thứ [index] (từ 0) trên hàng cách đều đi từ [first] sang [second] (vd. chip lớp, hàng lớp). */
+    fun stepped(first: Target, second: Target, index: Int): PointF {
+        val a = point(first)
+        val b = point(second)
+        return PointF(a.x + (b.x - a.x) * index, a.y + (b.y - a.y) * index)
+    }
+
+    /** Vị trí thứ [index] trong [count] mục chia đều từ [first] tới [last] (vd. 7 loại cọ). */
+    fun spread(first: Target, last: Target, index: Int, count: Int): PointF {
+        val a = point(first)
+        val b = point(last)
+        val t = if (count <= 1) 0f else index.toFloat() / (count - 1)
+        return PointF(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+    }
+
+    fun canvas(): RectF = RectF(
+        prefs.getFloat("canvas_l", DEF_L),
+        prefs.getFloat("canvas_t", DEF_T),
+        prefs.getFloat("canvas_r", DEF_R),
+        prefs.getFloat("canvas_b", DEF_B)
+    )
+
+    fun setCanvas(r: RectF) {
+        prefs.edit()
+            .putFloat("canvas_l", r.left).putFloat("canvas_t", r.top)
+            .putFloat("canvas_r", r.right).putFloat("canvas_b", r.bottom)
+            .apply()
+    }
+
+    fun reset() {
+        prefs.edit().clear().apply()
+    }
+
+    companion object {
+        const val DEF_L = 40f / REF_W
+        const val DEF_T = 372f / REF_H
+        const val DEF_R = 680f / REF_W
+        const val DEF_B = 1012f / REF_H
+    }
+}
