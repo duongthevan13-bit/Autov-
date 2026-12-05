@@ -14,6 +14,9 @@ object ImageStore {
     private const val FILE = "picked.jpg"
     private const val MAX_SIDE = 1600
 
+    /** Giá trị tối đa của thanh Progressive (độ phân giải theo số hàng, kiểu 8640p). */
+    const val MAX_PROGRESSIVE = 8640
+
     fun save(ctx: Context, uri: Uri): Boolean = try {
         val cr = ctx.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -69,5 +72,12 @@ object ImageStore {
 
     fun setDetail(ctx: Context, d: Int) {
         prefs(ctx).edit().putInt("detail", d.coerceIn(0, 2)).apply()
+    }
+
+    /** Progressive: số hàng ngang của lưới vẽ (độ phân giải dọc), 0 = tự động theo Độ chi tiết. */
+    fun progressive(ctx: Context): Int = prefs(ctx).getInt("progressive", 0).coerceIn(0, MAX_PROGRESSIVE)
+
+    fun setProgressive(ctx: Context, n: Int) {
+        prefs(ctx).edit().putInt("progressive", n.coerceIn(0, MAX_PROGRESSIVE)).apply()
     }
 }
