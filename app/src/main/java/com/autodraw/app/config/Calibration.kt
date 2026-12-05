@@ -45,6 +45,8 @@ enum class Target(
     VAL_MAX("V+", "Thanh V: đầu phải", 534f, 891f, Group.COLOR),
     ALPHA_MIN("A-", "Thanh A: đầu trái", 224f, 951f, Group.COLOR),
     ALPHA_MAX("A+", "Thanh A: đầu phải", 534f, 951f, Group.COLOR),
+    /** Ô xem trước màu trong bảng màu (để app đọc màu thật sau khi chỉnh). Hãy kéo dấu + vào giữa ô đó. */
+    COLOR_PREVIEW("Ô màu", "Ô xem trước màu (đặt vào giữa ô)", 360f, 650f, Group.COLOR),
 
     // ----- Nhóm 3: lớp (dùng chung điểm "đóng bảng" với nhóm màu) -----
     /** Chip lớp 1 ở thanh dưới cùng. Chip n nằm cách nhau đều đặn; nút "+" luôn nằm ngay sau chip cuối. */
