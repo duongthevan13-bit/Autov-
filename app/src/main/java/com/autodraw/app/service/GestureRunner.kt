@@ -239,7 +239,7 @@ class GestureRunner(private val service: AccessibilityService) {
     private companion object {
         const val TAP_MS = 40L
         const val GAP_MS = 30L
-        const val MAX_RETRIES = 2
+        const val MAX_RETRIES = 10
         /** Tổng chênh lệch R+G+B (0..765) cho phép giữa màu mong muốn và màu đọc được. */
         const val COLOR_TOLERANCE = 90
     }
