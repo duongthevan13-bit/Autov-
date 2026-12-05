@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AutoDraw</string>
-    <string name="service_description">Cho phép AutoDraw hiển thị bảng điều khiển nổi và phát các cử chỉ chạm/vuốt để tự động vẽ trên ứng dụng vẽ.</string>
+    <string name="app_name">VẼ TRANH AUTU</string>
+    <string name="service_description">Cho phép VẼ TRANH AUTU hiển thị bảng điều khiển nổi và phát các cử chỉ chạm/vuốt để tự động vẽ trên ứng dụng vẽ.</string>
 </resources>
