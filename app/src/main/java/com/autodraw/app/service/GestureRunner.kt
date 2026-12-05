@@ -3,7 +3,9 @@ package com.autodraw.app.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Color
 import android.graphics.PointF
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -22,6 +24,8 @@ sealed class Step {
         val rows: Int = 1
     ) : Step()
     data class Wait(val ms: Long) : Step()
+    /** Chụp màn hình, đọc màu tại (x, y) và so với [rgb] mong muốn. Không chạm gì lên màn hình. */
+    data class CheckColor(val x: Float, val y: Float, val rgb: Int) : Step()
 }
 
 /** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
@@ -29,6 +33,7 @@ fun stepCostMs(step: Step): Long = 80L + when (step) {
     is Step.Stroke -> step.durationMs
     is Step.Wait -> step.ms
     is Step.Tap -> 40L
+    is Step.CheckColor -> 700L
 }
 
 /** 75 giây → "01:15"; từ 1 giờ trở lên → "1:02:03". */
@@ -73,6 +78,14 @@ class GestureRunner(private val service: AccessibilityService) {
     var finished = false
         private set
 
+    /** Kết quả kiểm màu của lượt chạy hiện tại: số lần chụp đọc được, số lần lệch màu, tổng độ lệch. */
+    var colorChecks = 0
+        private set
+    var colorMismatch = 0
+        private set
+    var colorDiffSum = 0
+        private set
+
     private var queuedMs = 0L
     private var curCost = 0L
     private var curStartedAt = 0L
@@ -90,6 +103,9 @@ class GestureRunner(private val service: AccessibilityService) {
         queue.clear()
         queue.addAll(steps)
         retries = 0
+        colorChecks = 0
+        colorMismatch = 0
+        colorDiffSum = 0
         queuedMs = steps.sumOf { stepCostMs(it) }
         totalMs = queuedMs
         curCost = 0L
@@ -141,6 +157,7 @@ class GestureRunner(private val service: AccessibilityService) {
         val gen = generation
         when (step) {
             is Step.Wait -> handler.postDelayed({ onStepDone(gen, step, true) }, step.ms)
+            is Step.CheckColor -> handler.postDelayed({ checkColor(step, gen) }, 400L)
             is Step.Tap -> {
                 val path = Path().apply { moveTo(step.x, step.y) }
                 dispatch(step, gen, path, TAP_MS)
@@ -157,6 +174,31 @@ class GestureRunner(private val service: AccessibilityService) {
                     dispatch(step, gen, path, step.durationMs.coerceAtLeast(1L))
                 }
             }
+        }
+    }
+
+    private fun checkColor(step: Step.CheckColor, gen: Int) {
+        val svc = service as? AutoDrawService
+        if (gen != generation || svc == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onStepDone(gen, step, true)
+            return
+        }
+        svc.grabScreen { bmp ->
+            if (bmp != null) {
+                if (gen == generation) {
+                    val x = step.x.toInt().coerceIn(0, bmp.width - 1)
+                    val y = step.y.toInt().coerceIn(0, bmp.height - 1)
+                    val px = bmp.getPixel(x, y)
+                    val d = Math.abs(Color.red(px) - Color.red(step.rgb)) +
+                        Math.abs(Color.green(px) - Color.green(step.rgb)) +
+                        Math.abs(Color.blue(px) - Color.blue(step.rgb))
+                    colorChecks++
+                    colorDiffSum += d
+                    if (d > COLOR_TOLERANCE) colorMismatch++
+                }
+                bmp.recycle()
+            }
+            onStepDone(gen, step, true)
         }
     }
 
@@ -198,5 +240,7 @@ class GestureRunner(private val service: AccessibilityService) {
         const val TAP_MS = 40L
         const val GAP_MS = 30L
         const val MAX_RETRIES = 2
+        /** Tổng chênh lệch R+G+B (0..765) cho phép giữa màu mong muốn và màu đọc được. */
+        const val COLOR_TOLERANCE = 90
     }
 }
