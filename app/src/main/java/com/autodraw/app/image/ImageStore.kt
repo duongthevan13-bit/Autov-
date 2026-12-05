@@ -91,4 +91,14 @@ object ImageStore {
     fun setProgressive(ctx: Context, n: Int) {
         prefs(ctx).edit().putInt("progressive", n.coerceIn(0, MAX_PROGRESSIVE)).apply()
     }
+
+    /** MAX bật thì tự chia ảnh thành 16 phần (mỗi phần vẽ trên một khung hình riêng của HiPaint); tắt thì không chia. */
+    fun parts(ctx: Context): Int = if (maxQuality(ctx)) 16 else 1
+
+    /** Một nút MAX gộp tất cả: 56 màu, so màu Lab, làm nét, lưới 720 ô ngang, chia 16 phần. Mặc định bật. */
+    fun maxQuality(ctx: Context): Boolean = prefs(ctx).getBoolean("max_quality", true)
+
+    fun setMaxQuality(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean("max_quality", on).apply()
+    }
 }
