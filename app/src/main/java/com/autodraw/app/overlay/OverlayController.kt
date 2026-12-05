@@ -58,11 +58,12 @@ class OverlayController(
     private lateinit var collapseBtn: Button
     private lateinit var viewBtn: Button
     private lateinit var ghostBtn: Button
-    private lateinit var fitBtn: Button
-    private lateinit var strokeBtn: Button
+    private var tabBtns: List<Button> = emptyList()
+    private var tabRow: View? = null
+    private var subRows: List<View> = emptyList()
+    private var openTab = 1 // nhóm đang mở: 0 Thử, 1 Vẽ, 2 Xem, 3 Căn (-1 = đóng hết)
     private val previewWin = PreviewWindow(service, wm) { refreshViewLabels() }
     private val ghost = GhostOverlay(service, wm)
-    private var extraRows: List<View> = emptyList()
     private var collapsed = false
 
     // đồng hồ chạy: dừng khi tạm dừng, chạy tiếp khi tiếp tục
@@ -179,13 +180,6 @@ class OverlayController(
             button(g.short) { toggleEdit(EditView.Mode.POINTS, g) }
         }
 
-        val groupLabel = TextView(service).apply {
-            text = "Căn nút:"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            setPadding(dpi(6), 0, dpi(4), 0)
-        }
-
         val testRow = row(
             button("Vẽ thử") { runDrawTest() },
             button("Thử nút") { runButtonTest() },
@@ -195,17 +189,17 @@ class OverlayController(
         val runRow = row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { runner.stop() })
         viewBtn = button("👁 Xem") { togglePreview() }
         ghostBtn = button("Bóng") { toggleGhost() }
-        fitBtn = button("") { cycleFit() }
-        val viewRow = row(viewBtn, ghostBtn, fitBtn)
-        strokeBtn = button("") { toggleStrokeMode() }
-        val frameRow = row(frameBtn, strokeBtn, button("Ẩn") { hide() })
-        val groupRow = row(groupLabel, *groupBtns.values.toTypedArray())
-        root.addView(testRow)
-        root.addView(runRow)
-        root.addView(viewRow)
-        root.addView(frameRow)
-        root.addView(groupRow)
-        extraRows = listOf(testRow, frameRow, groupRow)
+        val viewRow = row(viewBtn, ghostBtn, frameBtn, button("Ẩn") { hide() })
+        val groupRow = row(*groupBtns.values.toTypedArray())
+
+        // 4 nhóm: bấm tên nhóm để mở / đóng các nút của nhóm đó cho gọn.
+        subRows = listOf(testRow, runRow, viewRow, groupRow)
+        val tabNames = listOf("🧪 Thử", "🎨 Vẽ", "👁 Xem", "🎯 Căn")
+        tabBtns = tabNames.mapIndexed { i, t -> button(t) { selectTab(i) } }
+        val tr = row(*tabBtns.toTypedArray())
+        tabRow = tr
+        root.addView(tr)
+        for (r in subRows) root.addView(r)
         applyCollapsed()
         refreshViewLabels()
         return root
@@ -218,7 +212,7 @@ class OverlayController(
         setTextColor(Color.WHITE)
         background = rounded(0xFF37474F.toInt(), 8)
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-        setPadding(dpi(10), dpi(6), dpi(10), dpi(6))
+        setPadding(dpi(8), dpi(6), dpi(8), dpi(6))
         setOnClickListener { onClick() }
     }
 
@@ -327,8 +321,16 @@ class OverlayController(
         applyCollapsed()
     }
 
+    private fun selectTab(i: Int) {
+        stopEdit() // lưu phần đang căn trước khi đổi nhóm
+        openTab = if (openTab == i) -1 else i
+        applyCollapsed()
+    }
+
     private fun applyCollapsed() {
-        for (v in extraRows) v.visibility = if (collapsed) View.GONE else View.VISIBLE
+        tabRow?.visibility = if (collapsed) View.GONE else View.VISIBLE
+        subRows.forEachIndexed { i, v -> v.visibility = if (!collapsed && i == openTab) View.VISIBLE else View.GONE }
+        tabBtns.forEachIndexed { i, b -> b.background = rounded(if (i == openTab) 0xFF00897B.toInt() else 0xFF37474F.toInt(), 8) }
         collapseBtn.text = if (collapsed) "▸ Mở" else "▾ Thu gọn"
         val p = panel
         val lp = panelLp
@@ -440,27 +442,10 @@ class OverlayController(
         }
     }
 
-    /** Đổi kiểu đặt ảnh vào khung (cắt / toàn bộ / kéo giãn) và làm mới các cửa sổ xem đang mở. */
-    private fun cycleFit() {
-        val next = (ImageStore.fit(service) + 1) % ImagePlanner.FIT_NAMES.size
-        ImageStore.setFit(service, next)
-        toast(ImagePlanner.FIT_NAMES[next])
-        refreshViewLabels()
-        if (previewWin.isShowing || ghost.isShowing) {
-            val wantGhost = ghost.isShowing
-            buildAsync { b ->
-                if (previewWin.isShowing) previewWin.setPlan(b.plan)
-                if (wantGhost) ghost.show(b.plan, b.canvasPx)
-            }
-        }
-    }
-
     private fun refreshViewLabels() {
         if (panel == null) return
         viewBtn.text = if (previewWin.isShowing) "👁 Tắt xem" else "👁 Xem"
         ghostBtn.text = if (ghost.isShowing) "Tắt bóng" else "Bóng"
-        fitBtn.text = "Ảnh: " + ImagePlanner.FIT_SHORT[ImageStore.fit(service)]
-        strokeBtn.text = if (ImageStore.strokeAuto(service)) "Nét: Tự động" else "Nét: Tay"
     }
 
     /** Vẽ vài nét ở các cỡ cọ khác nhau để đo và đặt đúng "Cỡ cọ tối đa" (xem README). */
@@ -474,12 +459,6 @@ class OverlayController(
         val expect = fr.joinToString(", ") { (1 + it * (max - 1)).toInt().toString() }
         toast("Nét dự kiến dày (px): $expect — đo thực tế rồi chỉnh Cỡ cọ tối đa trong app")
         runner.start(TestPlans.brushTest(cal, w, h, px, fr))
-    }
-
-    private fun toggleStrokeMode() {
-        ImageStore.setStrokeAuto(service, !ImageStore.strokeAuto(service))
-        toast(if (ImageStore.strokeAuto(service)) "Nét tự động theo ảnh" else "Nét thủ công (tự chỉnh cỡ cọ)")
-        refreshViewLabels()
     }
 
     private fun runLayerTest() {
@@ -514,7 +493,7 @@ class OverlayController(
                 gravity = Gravity.TOP or Gravity.START
                 if (Build.VERSION.SDK_INT >= 28) {
                     layoutInDisplayCutoutMode =
-                                                                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
             }
             wm.addView(ev, lp)
@@ -540,7 +519,7 @@ class OverlayController(
         refreshLabels()
     }
 
-    /** Cửa sổ thêm sau nằm trên cùng, nên gắn lại bảng điều khiển để nó không bị lớp căn che. */
+        /** Cửa sổ thêm sau nằm trên cùng, nên gắn lại bảng điều khiển để nó không bị lớp căn che. */
     private fun bringPanelToFront() {
         val p = panel ?: return
         val lp = panelLp ?: return
