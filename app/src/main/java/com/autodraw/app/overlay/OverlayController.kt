@@ -290,6 +290,10 @@ class OverlayController(
             GestureRunner.State.IDLE -> {
                 if (lastState == GestureRunner.State.RUNNING) elapsedMs += now - markAt
                 endedFinished = runner.finished
+                if (runner.colorChecks > 0) {
+                    val avg = runner.colorDiffSum / runner.colorChecks
+                    toast("Kiểm màu: ${runner.colorMismatch}/${runner.colorChecks} màu lệch (lệch TB $avg/765)")
+                }
                 stopTicking()
             }
         }
@@ -510,7 +514,7 @@ class OverlayController(
                 gravity = Gravity.TOP or Gravity.START
                 if (Build.VERSION.SDK_INT >= 28) {
                     layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
             }
             wm.addView(ev, lp)
@@ -519,7 +523,7 @@ class OverlayController(
         } else {
             ev.commit() // giữ thay đổi của chế độ trước khi chuyển
         }
-                ev.switchTo(m, g)
+        ev.switchTo(m, g)
         editMode = m
         editGroup = if (m == EditView.Mode.POINTS) g else null
         refreshLabels()
