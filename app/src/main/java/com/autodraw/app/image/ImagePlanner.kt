@@ -1,6 +1,7 @@
 package com.autodraw.app.image
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import kotlin.math.roundToInt
 
@@ -13,6 +14,13 @@ object ImagePlanner {
     val COLOR_COUNT = intArrayOf(6, 8, 10)
     val DETAIL_NAMES = arrayOf("Thô", "Vừa", "Mịn")
 
+    /** Cách đặt ảnh vào khung canvas. */
+    const val FIT_FILL = 0     // lấp đầy khung, cắt phần thừa ở giữa (mất rìa ảnh)
+    const val FIT_WHOLE = 1    // vẽ TOÀN BỘ ảnh, giữ tỉ lệ, phần dư để trống (giấy trắng)
+    const val FIT_STRETCH = 2  // vẽ TOÀN BỘ ảnh, kéo giãn kín khung (có thể méo)
+    val FIT_NAMES = arrayOf("Lấp đầy (cắt rìa)", "Toàn bộ ảnh (giữ tỉ lệ)", "Kéo giãn kín khung")
+    val FIT_SHORT = arrayOf("Cắt", "Toàn bộ", "Giãn")
+
     /** Một nét ngang: hàng [row], từ ô [x0] đến ô [x1] (gồm cả hai). */
     class Seg(val row: Int, val x0: Int, val x1: Int)
 
@@ -22,8 +30,8 @@ object ImagePlanner {
         val strokeCount: Int get() = colors.sumOf { it.segs.size }
     }
 
-    /** [rows] > 0: lưới có đúng ngần ấy hàng (Progressive); 0: dùng độ rộng lưới theo [detail]. */
-    fun plan(src: Bitmap, canvasAspect: Float, detail: Int, rows: Int = 0): Plan {
+    /** [rows] > 0: lưới có đúng ngần ấy hàng (Progressive); 0: dùng độ rộng lưới theo [detail]. [fit]: xem FIT_*. */
+    fun plan(src: Bitmap, canvasAspect: Float, detail: Int, rows: Int = 0, fit: Int = FIT_WHOLE): Plan {
         val d = detail.coerceIn(0, 2)
         val gw: Int
         val gh: Int
@@ -35,7 +43,7 @@ object ImagePlanner {
             gh = (gw / canvasAspect).roundToInt().coerceIn(8, 400)
         }
         val k = COLOR_COUNT[d]
-        val grid = cropScale(src, gw, gh)
+        val grid = fitScale(src, gw, gh, fit)
         val n = gw * gh
 
         val pix = IntArray(n)
@@ -160,6 +168,24 @@ object ImagePlanner {
     fun effectiveRows(progressive: Int, canvasHeightPx: Float): Int =
         if (progressive <= 0) 0 else minOf(progressive, MAX_ROWS, canvasHeightPx.toInt()).coerceAtLeast(8)
 
+    /** Đưa ảnh về lưới gw×gh theo kiểu [fit]. */
+    private fun fitScale(src: Bitmap, gw: Int, gh: Int, fit: Int): Bitmap = when (fit) {
+        FIT_FILL -> cropScale(src, gw, gh)
+        FIT_STRETCH -> shrink(src, gw, gh)
+        else -> {
+            // Toàn bộ ảnh: thu vừa trong lưới, đặt giữa trên nền trắng (nền trắng = giấy, không vẽ).
+            val s = minOf(gw.toFloat() / src.width, gh.toFloat() / src.height)
+            val iw = (src.width * s).roundToInt().coerceIn(1, gw)
+            val ih = (src.height * s).roundToInt().coerceIn(1, gh)
+            val inner = shrink(src, iw, ih)
+            val out = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
+            val cv = Canvas(out)
+            cv.drawColor(Color.WHITE)
+            cv.drawBitmap(inner, (gw - iw) / 2f, (gh - ih) / 2f, null)
+            out
+        }
+    }
+
     /** Cắt giữa theo tỉ lệ gw:gh rồi thu nhỏ dần để ít răng cưa. */
     private fun cropScale(src: Bitmap, gw: Int, gh: Int): Bitmap {
         val target = gw.toFloat() / gh
@@ -171,10 +197,15 @@ object ImagePlanner {
         ch = ch.coerceIn(1, src.height)
         val x = (src.width - cw) / 2
         val y = (src.height - ch) / 2
-        var bmp = Bitmap.createBitmap(src, x, y, cw, ch)
-        while (bmp.width >= gw * 2 && bmp.height >= gh * 2) {
+        return shrink(Bitmap.createBitmap(src, x, y, cw, ch), gw, gh)
+    }
+
+    /** Thu nhỏ dần (chia đôi) rồi về đúng w×h để ít răng cưa. */
+    private fun shrink(src: Bitmap, w: Int, h: Int): Bitmap {
+        var bmp = src
+        while (bmp.width >= w * 2 && bmp.height >= h * 2) {
             bmp = Bitmap.createScaledBitmap(bmp, bmp.width / 2, bmp.height / 2, true)
         }
-        return Bitmap.createScaledBitmap(bmp, gw, gh, true)
+        return Bitmap.createScaledBitmap(bmp, w, h, true)
     }
 }
