@@ -74,6 +74,29 @@ object ImageStore {
         prefs(ctx).edit().putInt("detail", d.coerceIn(0, 2)).apply()
     }
 
+    /** Cách đặt ảnh vào khung: 0 = lấp đầy (cắt), 1 = toàn bộ ảnh (mặc định), 2 = kéo giãn. */
+    fun fit(ctx: Context): Int = prefs(ctx).getInt("fit", ImagePlanner.FIT_WHOLE).coerceIn(0, 2)
+
+    fun setFit(ctx: Context, f: Int) {
+        prefs(ctx).edit().putInt("fit", f.coerceIn(0, 2)).apply()
+    }
+
+    /** Kiểu nét: 0 = thủ công (tự chỉnh cỡ cọ), 1 = tự động theo ảnh (mặc định). */
+    fun strokeAuto(ctx: Context): Boolean = prefs(ctx).getInt("stroke_mode", 1) == 1
+
+    fun setStrokeAuto(ctx: Context, auto: Boolean) {
+        prefs(ctx).edit().putInt("stroke_mode", if (auto) 1 else 0).apply()
+    }
+
+    /** Cỡ cọ (px) khi kéo thanh cỡ cọ về đầu phải; dùng để quy đổi cỡ cọ cần thiết ra vị trí thanh trượt. */
+    const val BRUSH_MAX_MIN = 20
+    const val BRUSH_MAX_LIMIT = 400
+    fun brushMaxPx(ctx: Context): Int = prefs(ctx).getInt("brush_max_px", 100).coerceIn(BRUSH_MAX_MIN, BRUSH_MAX_LIMIT)
+
+    fun setBrushMaxPx(ctx: Context, px: Int) {
+        prefs(ctx).edit().putInt("brush_max_px", px.coerceIn(BRUSH_MAX_MIN, BRUSH_MAX_LIMIT)).apply()
+    }
+
     /** Progressive: số hàng ngang của lưới vẽ (độ phân giải dọc), 0 = tự động theo Độ chi tiết. */
     fun progressive(ctx: Context): Int = prefs(ctx).getInt("progressive", 0).coerceIn(0, MAX_PROGRESSIVE)
 
