@@ -29,9 +29,6 @@ enum class Target(
     // ----- Nhóm 1: thanh công cụ & cọ -----
     TOOL_PEN("Bút", "Công cụ: bút", 96f, 1420f, Group.TOOLS),
     TOOL_ERASER("Tẩy", "Công cụ: tẩy", 184f, 1420f, Group.TOOLS),
-    TOOL_SMUDGE("Nhòe", "Công cụ: làm nhòe", 272f, 1420f, Group.TOOLS),
-    TOOL_SELECT("Chọn", "Công cụ: chọn vùng", 360f, 1420f, Group.TOOLS),
-    TOOL_BUCKET("Xô", "Công cụ: tô màu", 448f, 1420f, Group.TOOLS),
     BTN_COLOR("Màu", "Nút mở bảng màu", 544f, 1420f, Group.TOOLS),
     BTN_LAYERS("Lớp", "Nút mở bảng lớp", 624f, 1420f, Group.TOOLS),
     BRUSH_TYPE_FIRST("Cọ1", "Loại cọ đầu tiên (hàng trên thanh công cụ)", 96f, 1288f, Group.TOOLS),
