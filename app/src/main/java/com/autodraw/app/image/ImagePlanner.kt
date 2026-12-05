@@ -43,7 +43,8 @@ object ImagePlanner {
             gh = (gw / canvasAspect).roundToInt().coerceIn(8, 50000)
         }
         val k = COLOR_COUNT[d]
-        val grid = fitScale(src, gw, gh, fit)
+        val darkPaper = hasDarkBorder(src)
+        val grid = fitScale(src, gw, gh, fit, darkPaper)
         val n = gw * gh
 
         val pix = IntArray(n)
@@ -128,35 +129,39 @@ object ImagePlanner {
             val rgb = Color.rgb(cr[c].roundToInt().coerceIn(0, 255), cg[c].roundToInt().coerceIn(0, 255), cb[c].roundToInt().coerceIn(0, 255))
             Color.colorToHSV(rgb, hsv)
             val l = 0.299f * cr[c] + 0.587f * cg[c] + 0.114f * cb[c]
-            Cluster(c, rgb, hsv[0], hsv[1], hsv[2], l, hsv[2] >= 0.93f && hsv[1] <= 0.10f)
+            Cluster(c, rgb, hsv[0], hsv[1], hsv[2], l, if (darkPaper) hsv[2] <= 0.12f else (hsv[2] >= 0.93f && hsv[1] <= 0.10f))
         }
 
         // Cụm gần trắng coi như giấy: không vẽ. Vẽ sáng → tối để nét tối đè lên cuối.
-        val planned = clusters.filter { !it.paper }.sortedByDescending { it.lum }.map { cl ->
-            val segs = ArrayList<Seg>()
-            for (y in 0 until gh) {
-                var x = 0
-                while (x < gw) {
-                    if (smooth[y * gw + x] == cl.id) {
-                        val start = x
-                        while (x + 1 < gw && smooth[y * gw + x + 1] == cl.id) x++
-                        segs.add(Seg(y, start, x))
-                    }
-                    x++
-                }
+        // Một lượt quét duy nhất cho mọi màu (thay vì quét cả lưới cho từng màu).
+        val segsById = HashMap<Int, ArrayList<Seg>>()
+        for (cl in clusters) if (!cl.paper) segsById[cl.id] = ArrayList()
+        for (y in 0 until gh) {
+            val base = y * gw
+            var x = 0
+            while (x < gw) {
+                val id = smooth[base + x]
+                var e = x
+                while (e + 1 < gw && smooth[base + e + 1] == id) e++
+                segsById[id]?.add(Seg(y, x, e))
+                x = e + 1
             }
-            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, segs)
+        }
+        val planned = clusters.filter { !it.paper }.sortedByDescending { it.lum }.map { cl ->
+            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, segsById[cl.id] ?: ArrayList())
         }
 
         // Ảnh xem trước.
         val paperById = clusters.associate { it.id to it.paper }
         val rgbById = clusters.associate { it.id to it.rgb }
         val small = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
+        val paperCol = if (darkPaper) 0xFF010101.toInt() else 0xFFF2F2F2.toInt()
+        val outPx = IntArray(n)
         for (i in 0 until n) {
             val id = smooth[i]
-            val col = if (paperById[id] == true) 0xFFF2F2F2.toInt() else (rgbById[id] ?: Color.WHITE)
-            small.setPixel(i % gw, i / gw, col)
+            outPx[i] = if (paperById[id] == true) paperCol else (rgbById[id] ?: Color.WHITE)
         }
+        small.setPixels(outPx, 0, gw, 0, 0, gw, gh)
         val scale = (480 / gw).coerceAtLeast(1)
         val preview = Bitmap.createScaledBitmap(small, gw * scale, gh * scale, false)
         return Plan(gw, gh, planned, preview)
@@ -172,8 +177,29 @@ object ImagePlanner {
     fun effectiveRows(progressive: Int, canvasHeightPx: Float): Int =
         if (progressive <= 0) 0 else minOf(progressive, MAX_ROWS, canvasHeightPx.toInt()).coerceAtLeast(8)
 
+    /** Viền ảnh gần như đen (logo trắng trên nền đen): coi nền đen là giấy (không vẽ), còn màu sáng thì vẽ. */
+    private fun hasDarkBorder(src: Bitmap): Boolean {
+        var sum = 0f
+        var cnt = 0
+        val w = src.width
+        val h = src.height
+        val stepX = maxOf(1, w / 64)
+        val stepY = maxOf(1, h / 64)
+        fun add(x: Int, y: Int) {
+            val c = src.getPixel(x, y)
+            val a = Color.alpha(c) / 255f
+            val l = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)) * a + 255f * (1f - a)
+            sum += l; cnt++
+        }
+        var x = 0
+        while (x < w) { add(x, 0); add(x, h - 1); x += stepX }
+        var y = 0
+        while (y < h) { add(0, y); add(w - 1, y); y += stepY }
+        return cnt > 0 && sum / cnt < 40f
+    }
+
     /** Đưa ảnh về lưới gw×gh theo kiểu [fit]. */
-    private fun fitScale(src: Bitmap, gw: Int, gh: Int, fit: Int): Bitmap = when (fit) {
+    private fun fitScale(src: Bitmap, gw: Int, gh: Int, fit: Int, darkPaper: Boolean = false): Bitmap = when (fit) {
         FIT_FILL -> cropScale(src, gw, gh)
         FIT_STRETCH -> shrink(src, gw, gh)
         else -> {
@@ -184,7 +210,7 @@ object ImagePlanner {
             val inner = shrink(src, iw, ih)
             val out = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
             val cv = Canvas(out)
-            cv.drawColor(Color.WHITE)
+            cv.drawColor(if (darkPaper) Color.BLACK else Color.WHITE)
             cv.drawBitmap(inner, (gw - iw) / 2f, (gh - ih) / 2f, null)
             out
         }
