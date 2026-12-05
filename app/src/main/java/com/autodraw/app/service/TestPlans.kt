@@ -62,4 +62,29 @@ object TestPlans {
             tap(Target.LAYER_CHIP_1)
         )
     }
+
+    /**
+     * Thử cỡ cọ: với mỗi vị trí thanh trượt trong [fractions] (0..1), mở bảng cỡ cọ, kéo thanh, đóng,
+     * rồi vẽ một nét ngang. Đo bề dày nét thật rồi so với cỡ dự kiến để đặt đúng "Cỡ cọ tối đa".
+     */
+    fun brushTest(cal: Calibration, screenW: Int, screenH: Int, canvas: RectF, fractions: FloatArray): List<Step> {
+        val a = cal.point(Target.BRUSH_SIZE_MIN)
+        val b = cal.point(Target.BRUSH_SIZE_MAX)
+        val y = (a.y + b.y) / 2f * screenH
+        val x0 = a.x * screenW
+        val x1 = b.x * screenW
+        val pen = tapAt(cal, Target.TOOL_PEN, screenW, screenH)
+        val close = tapAt(cal, Target.CLOSE_EMPTY, screenW, screenH)
+        val steps = ArrayList<Step>()
+        for ((i, f) in fractions.withIndex()) {
+            steps.add(pen); steps.add(Step.Wait(900))
+            steps.add(Step.Stroke(listOf(PointF(x0, y), PointF(x0 + (x1 - x0) * f, y)), 300))
+            steps.add(Step.Wait(150))
+            steps.add(close); steps.add(Step.Wait(900))
+            val yy = canvas.top + canvas.height() * (i + 1) / (fractions.size + 1)
+            steps.add(Step.Stroke(listOf(PointF(canvas.left + canvas.width() * 0.1f, yy), PointF(canvas.left + canvas.width() * 0.9f, yy)), 900))
+            steps.add(Step.Wait(300))
+        }
+        return steps
+    }
 }
