@@ -12,10 +12,10 @@ import kotlin.math.max
 /** Lưu ảnh đã chọn (đã xoay đúng chiều, thu nhỏ) và cài đặt độ chi tiết. */
 object ImageStore {
     private const val FILE = "picked.jpg"
-    private const val MAX_SIDE = 1600
+    private const val MAX_SIDE = 4096
 
     /** Giá trị tối đa của thanh Progressive (độ phân giải theo số hàng, kiểu 8640p). */
-    const val MAX_PROGRESSIVE = 8640
+    const val MAX_PROGRESSIVE = 50000
 
     fun save(ctx: Context, uri: Uri): Boolean = try {
         val cr = ctx.contentResolver
@@ -90,7 +90,7 @@ object ImageStore {
 
     /** Cỡ cọ (px) khi kéo thanh cỡ cọ về đầu phải; dùng để quy đổi cỡ cọ cần thiết ra vị trí thanh trượt. */
     const val BRUSH_MAX_MIN = 20
-    const val BRUSH_MAX_LIMIT = 400
+    const val BRUSH_MAX_LIMIT = 2000
     fun brushMaxPx(ctx: Context): Int = prefs(ctx).getInt("brush_max_px", 100).coerceIn(BRUSH_MAX_MIN, BRUSH_MAX_LIMIT)
 
     fun setBrushMaxPx(ctx: Context, px: Int) {
