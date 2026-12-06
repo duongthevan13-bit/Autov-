@@ -26,6 +26,8 @@ sealed class Step {
     data class Wait(val ms: Long) : Step()
     /** Chụp màn hình, đọc màu tại (x, y) và so với [rgb] mong muốn. Không chạm gì lên màn hình. */
     data class CheckColor(val x: Float, val y: Float, val rgb: Int) : Step()
+    /** Đánh dấu bắt đầu phần [index] (khi chia ảnh): không chạm gì lên màn hình, chỉ để cửa sổ xem đổi sang phần đó. */
+    data class Part(val index: Int) : Step()
 }
 
 /** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
@@ -34,6 +36,7 @@ fun stepCostMs(step: Step): Long = 80L + when (step) {
     is Step.Wait -> step.ms
     is Step.Tap -> 40L
     is Step.CheckColor -> 700L
+    is Step.Part -> 0L
 }
 
 /** 75 giây → "01:15"; từ 1 giờ trở lên → "1:02:03". */
@@ -158,6 +161,7 @@ class GestureRunner(private val service: AccessibilityService) {
         when (step) {
             is Step.Wait -> handler.postDelayed({ onStepDone(gen, step, true) }, step.ms)
             is Step.CheckColor -> handler.postDelayed({ checkColor(step, gen) }, 400L)
+            is Step.Part -> handler.post { onStepDone(gen, step, true) }
             is Step.Tap -> {
                 val path = Path().apply { moveTo(step.x, step.y) }
                 dispatch(step, gen, path, TAP_MS)
