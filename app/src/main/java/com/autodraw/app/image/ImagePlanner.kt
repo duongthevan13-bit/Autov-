@@ -21,6 +21,76 @@ object ImagePlanner {
     val FIT_NAMES = arrayOf("Lấp đầy (cắt rìa)", "Toàn bộ ảnh (giữ tỉ lệ)", "Kéo giãn kín khung")
     val FIT_SHORT = arrayOf("Cắt", "Toàn bộ", "Giãn")
 
+    /** Chế độ MAX: số màu, độ rộng lưới khi Progressive = 0. */
+    const val MAX_COLORS = 56
+    const val MAX_GRID_W = 720
+
+    /** Số phần cho phép khi chia ảnh. */
+    val PART_CHOICES = intArrayOf(1, 2, 4, 6, 9, 12, 16)
+
+    private val LIN = FloatArray(256) { i ->
+        val v = i / 255f
+        if (v <= 0.04045f) v / 12.92f else Math.pow(((v + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+    }
+
+    private fun labF(t: Float): Float =
+        if (t > 0.008856f) Math.cbrt(t.toDouble()).toFloat() else 7.787f * t + 16f / 116f
+
+    /** Đổi RGB (0..255) sang Lab để so màu theo cảm nhận của mắt. */
+    private fun toLab(r: FloatArray, g: FloatArray, b: FloatArray, oL: FloatArray, oA: FloatArray, oB: FloatArray) {
+        for (i in r.indices) {
+            val lr = LIN[r[i].roundToInt().coerceIn(0, 255)]
+            val lg = LIN[g[i].roundToInt().coerceIn(0, 255)]
+            val lb = LIN[b[i].roundToInt().coerceIn(0, 255)]
+            val x = (0.4124f * lr + 0.3576f * lg + 0.1805f * lb) / 0.95047f
+            val y = 0.2126f * lr + 0.7152f * lg + 0.0722f * lb
+            val z = (0.0193f * lr + 0.1192f * lg + 0.9505f * lb) / 1.08883f
+            val fx = labF(x); val fy = labF(y); val fz = labF(z)
+            oL[i] = 116f * fy - 16f
+            oA[i] = 500f * (fx - fy)
+            oB[i] = 200f * (fy - fz)
+        }
+    }
+
+    /** Làm nét kiểu unsharp mask 4 láng giềng, giữ chữ nhỏ và nét khắc. */
+    private fun sharpen(r: FloatArray, g: FloatArray, b: FloatArray, w: Int, h: Int, amount: Float) {
+        fun one(a: FloatArray) {
+            val o = a.copyOf()
+            for (y in 1 until h - 1) for (x in 1 until w - 1) {
+                val i = y * w + x
+                val avg = (o[i - 1] + o[i + 1] + o[i - w] + o[i + w]) / 4f
+                a[i] = (o[i] + amount * (o[i] - avg)).coerceIn(0f, 255f)
+            }
+        }
+        one(r); one(g); one(b)
+    }
+
+    /** Chia [parts] phần thành (cột, hàng): ảnh ngang chia nhiều cột hơn, ảnh dọc chia nhiều hàng hơn. */
+    fun layout(parts: Int, imageAspect: Float): Pair<Int, Int> {
+        val (a, b) = when (parts) {
+            2 -> 2 to 1
+            4 -> 2 to 2
+            6 -> 3 to 2
+            9 -> 3 to 3
+            12 -> 4 to 3
+            16 -> 4 to 4
+            else -> 1 to 1
+        }
+        return if (imageAspect >= 1f) a to b else b to a
+    }
+
+    /** Cắt ô thứ [index] (đếm từ trái sang phải, trên xuống dưới) của ảnh chia [cols]×[rows]. */
+    fun crop(src: Bitmap, cols: Int, rows: Int, index: Int): Bitmap {
+        if (cols * rows <= 1) return src
+        val cx = index % cols
+        val cy = index / cols
+        val x0 = src.width * cx / cols
+        val x1 = src.width * (cx + 1) / cols
+        val y0 = src.height * cy / rows
+        val y1 = src.height * (cy + 1) / rows
+        return Bitmap.createBitmap(src, x0, y0, (x1 - x0).coerceAtLeast(1), (y1 - y0).coerceAtLeast(1))
+    }
+
     /** Một nét ngang: hàng [row], từ ô [x0] đến ô [x1] (gồm cả hai). */
     class Seg(val row: Int, val x0: Int, val x1: Int)
 
@@ -31,7 +101,7 @@ object ImagePlanner {
     }
 
     /** [rows] > 0: lưới có đúng ngần ấy hàng (Progressive); 0: dùng độ rộng lưới theo [detail]. [fit]: xem FIT_*. */
-    fun plan(src: Bitmap, canvasAspect: Float, detail: Int, rows: Int = 0, fit: Int = FIT_WHOLE): Plan {
+    fun plan(src: Bitmap, canvasAspect: Float, detail: Int, rows: Int = 0, fit: Int = FIT_WHOLE, forceDark: Boolean? = null, maxQuality: Boolean = false): Plan {
         val d = detail.coerceIn(0, 2)
         val gw: Int
         val gh: Int
@@ -39,11 +109,11 @@ object ImagePlanner {
             gh = rows.coerceIn(8, MAX_ROWS)
             gw = (gh * canvasAspect).roundToInt().coerceIn(8, 50000)
         } else {
-            gw = GRID_W[d]
+            gw = if (maxQuality) MAX_GRID_W else GRID_W[d]
             gh = (gw / canvasAspect).roundToInt().coerceIn(8, 50000)
         }
-        val k = COLOR_COUNT[d]
-        val darkPaper = hasDarkBorder(src)
+        val k = if (maxQuality) MAX_COLORS else COLOR_COUNT[d]
+        val darkPaper = forceDark ?: hasDarkBorder(src)
         val grid = fitScale(src, gw, gh, fit, darkPaper)
         val n = gw * gh
 
@@ -61,48 +131,99 @@ object ImagePlanner {
             lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
         }
 
-        // k-means chạy trên mẫu con (tối đa ~40000 điểm) cho nhanh; khởi tạo theo phân vị độ sáng.
-        val stepS = maxOf(1, n / 40000)
+        // MAX: làm nét nhẹ để giữ chữ nhỏ / nét khắc trước khi gom màu.
+        if (maxQuality) {
+            sharpen(r, g, b, gw, gh, 0.4f)
+            for (i in 0 until n) lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
+        }
+
+        // Không gian đo khoảng cách màu: MAX dùng Lab (gần với mắt người hơn), thường dùng RGB.
+        val f0: FloatArray
+        val f1: FloatArray
+        val f2: FloatArray
+        if (maxQuality) {
+            f0 = FloatArray(n); f1 = FloatArray(n); f2 = FloatArray(n)
+            toLab(r, g, b, f0, f1, f2)
+        } else {
+            f0 = r; f1 = g; f2 = b
+        }
+
+        // k-means chạy trên mẫu con cho nhanh.
+        val stepS = maxOf(1, n / (if (maxQuality) 60000 else 40000))
         val sample = (0 until n step stepS).sortedBy { lum[it] }
         val sn = sample.size
-        val cr = FloatArray(k)
-        val cg = FloatArray(k)
-        val cb = FloatArray(k)
-        for (c in 0 until k) {
-            val idx = sample[(((c + 0.5f) / k) * sn).toInt().coerceIn(0, sn - 1)]
-            cr[c] = r[idx]; cg[c] = g[idx]; cb[c] = b[idx]
+        val c0 = FloatArray(k)
+        val c1 = FloatArray(k)
+        val c2 = FloatArray(k)
+        if (maxQuality) {
+            // Chọn k màu xa nhau nhất (max-min) để không bỏ sót màu hiếm như chữ, viền, con dấu.
+            val first = sample[sn / 2]
+            c0[0] = f0[first]; c1[0] = f1[first]; c2[0] = f2[first]
+            val md = FloatArray(sn)
+            for (j in 0 until sn) {
+                val i = sample[j]
+                val d0 = f0[i] - c0[0]; val d1 = f1[i] - c1[0]; val d2 = f2[i] - c2[0]
+                md[j] = d0 * d0 + d1 * d1 + d2 * d2
+            }
+            for (c in 1 until k) {
+                var bj = 0
+                for (j in 1 until sn) if (md[j] > md[bj]) bj = j
+                val i = sample[bj]
+                c0[c] = f0[i]; c1[c] = f1[i]; c2[c] = f2[i]
+                for (j in 0 until sn) {
+                    val q = sample[j]
+                    val d0 = f0[q] - c0[c]; val d1 = f1[q] - c1[c]; val d2 = f2[q] - c2[c]
+                    val dd = d0 * d0 + d1 * d1 + d2 * d2
+                    if (dd < md[j]) md[j] = dd
+                }
+            }
+        } else {
+            for (c in 0 until k) {
+                val idx = sample[(((c + 0.5f) / k) * sn).toInt().coerceIn(0, sn - 1)]
+                c0[c] = f0[idx]; c1[c] = f1[idx]; c2[c] = f2[idx]
+            }
         }
         val label = IntArray(n)
         fun assignOne(i: Int) {
-            run {
-                var best = 0
-                var bd = Float.MAX_VALUE
-                for (c in 0 until k) {
-                    val dr = r[i] - cr[c]
-                    val dg = g[i] - cg[c]
-                    val db = b[i] - cb[c]
-                    val dd = dr * dr + dg * dg + db * db
-                    if (dd < bd) { bd = dd; best = c }
-                }
-                label[i] = best
+            var best = 0
+            var bd = Float.MAX_VALUE
+            for (c in 0 until k) {
+                val d0 = f0[i] - c0[c]
+                val d1 = f1[i] - c1[c]
+                val d2 = f2[i] - c2[c]
+                val dd = d0 * d0 + d1 * d1 + d2 * d2
+                if (dd < bd) { bd = dd; best = c }
             }
+            label[i] = best
         }
-        fun assign() { for (i in 0 until n) assignOne(i) }
-        repeat(25) {
+        repeat(if (maxQuality) 40 else 25) {
             for (i in sample) assignOne(i)
-            val sr = FloatArray(k)
-            val sg = FloatArray(k)
-            val sb = FloatArray(k)
+            val s0 = FloatArray(k)
+            val s1 = FloatArray(k)
+            val s2 = FloatArray(k)
             val cnt = IntArray(k)
             for (i in sample) {
                 val c = label[i]
-                sr[c] += r[i]; sg[c] += g[i]; sb[c] += b[i]; cnt[c]++
+                s0[c] += f0[i]; s1[c] += f1[i]; s2[c] += f2[i]; cnt[c]++
             }
             for (c in 0 until k) if (cnt[c] > 0) {
-                cr[c] = sr[c] / cnt[c]; cg[c] = sg[c] / cnt[c]; cb[c] = sb[c] / cnt[c]
+                c0[c] = s0[c] / cnt[c]; c1[c] = s1[c] / cnt[c]; c2[c] = s2[c] / cnt[c]
             }
         }
-        assign()
+        for (i in 0 until n) assignOne(i)
+
+        // Màu thật của mỗi cụm = trung bình RGB của mọi ô thuộc cụm.
+        val cr = FloatArray(k)
+        val cg = FloatArray(k)
+        val cb = FloatArray(k)
+        run {
+            val cnt = IntArray(k)
+            for (i in 0 until n) {
+                val c = label[i]
+                cr[c] += r[i]; cg[c] += g[i]; cb[c] += b[i]; cnt[c]++
+            }
+            for (c in 0 until k) if (cnt[c] > 0) { cr[c] /= cnt[c]; cg[c] /= cnt[c]; cb[c] /= cnt[c] }
+        }
 
         // Lọc đa số 3x3 để bỏ các điểm lẻ (ít nét hơn, tranh sạch hơn).
         val smooth = IntArray(n)
@@ -178,6 +299,8 @@ object ImagePlanner {
         if (progressive <= 0) 0 else minOf(progressive, MAX_ROWS, canvasHeightPx.toInt()).coerceAtLeast(8)
 
     /** Viền ảnh gần như đen (logo trắng trên nền đen): coi nền đen là giấy (không vẽ), còn màu sáng thì vẽ. */
+    fun isDarkBackground(src: Bitmap): Boolean = hasDarkBorder(src)
+
     private fun hasDarkBorder(src: Bitmap): Boolean {
         var sum = 0f
         var cnt = 0
