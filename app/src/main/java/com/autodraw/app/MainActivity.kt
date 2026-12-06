@@ -164,7 +164,7 @@ class MainActivity : Activity() {
             }
         }
         settings.addView(maxBtn)
-        settings.addView(text("MAX gộp tất cả: 56 màu, so màu Lab, làm nét, lưới 720 ô ngang và chia ảnh thành 16 phần (mỗi phần vẽ đầy khung trên một khung hình riêng của HiPaint). Trước khi vẽ, để HiPaint có đúng 1 khung trống.", 12f, false, muted).apply {
+        settings.addView(text("MAX gộp tất cả: 56 màu, so màu Lab, làm nét, lưới 720 ô ngang và chia ảnh thành 16 mảnh (mỗi mảnh vẽ đầy khung trên một khung hình riêng của HiPaint, có số 1–16 viết bằng bút ở góc để bạn tự ghép theo thứ tự trái → phải, trên → dưới). Trước khi vẽ, để HiPaint có đúng 1 khung trống.", 12f, false, muted).apply {
             setPadding(0, px(6), 0, px(10))
         })
         styleMaxBtn()
@@ -219,13 +219,12 @@ class MainActivity : Activity() {
             "• Bật dịch vụ VẼ TRANH AUTU trong Cài đặt trợ năng.\n" +
                 "• Nếu Android chặn: Cài đặt → Ứng dụng → VẼ TRANH AUTU → ⋮ → \"Cho phép cài đặt bị hạn chế\", rồi bật lại.\n" +
                 "• Mở HiPaint, dùng bảng nổi. Bảng có 4 nhóm, bấm tên nhóm để mở:\n" +
-                "   🧪 Thử: Vẽ thử, Thử nút, Thử lớp, Thử cọ.\n" +
+                "   🧪 Thử: Vẽ thử (vẽ hoa văn tròn có sẵn), Thử nút, Thử lớp, Thử cọ.\n" +
                 "   🎨 Vẽ: Vẽ ảnh, Tạm dừng, Dừng.\n" +
-                "   👁 Xem: Xem, Bóng, Khung (căn vùng canvas), Ẩn.\n" +
+                "   🖼 Khung: Khung + bóng (kéo khung, hình hiện ngay trong khung đúng như sẽ vẽ; kéo xong tự lưu), Ẩn.\n" +
                 "   🎯 Căn: Công cụ, Màu, Lớp (kéo dấu + vào đúng nút).\n" +
                 "• Chọn ảnh ở đây, xem trước bản gom màu, rồi bấm \"Vẽ ảnh\" trong nhóm Vẽ.\n" +
-                "• Nút ⭐ MAX (ở đây hoặc trong nhóm Vẽ) gộp mọi thứ đẹp nhất: 56 màu, so màu Lab, làm nét, lưới mịn, chia 16 phần; mỗi phần vẽ đầy khung trên một khung hình mới của HiPaint (app tự bấm nút + ở thanh dưới cùng). Bắt đầu khi HiPaint chỉ có 1 khung trống. Rất lâu, nên cắm sạc.\n" +
-                "• \"Xem\" hiện cửa sổ nhỏ theo dõi tiến độ; \"Bóng\" phủ mờ ảnh lên khung canvas để kiểm tra vị trí.\n" +
+                "• Nút ⭐ MAX (ở đây hoặc trong nhóm Vẽ) gộp mọi thứ đẹp nhất: 56 màu, so màu Lab, làm nét, lưới mịn, chia 16 mảnh; mỗi mảnh vẽ đầy khung trên một khung hình mới của HiPaint (app tự bấm nút + ở thanh dưới cùng) và có số 1–16 viết bằng bút ở góc để tự ghép. Bắt đầu khi HiPaint chỉ có 1 khung trống. Rất lâu, nên cắm sạc.\n" +
                 "• Progressive: số hàng của lưới vẽ; càng cao càng nét nhưng càng lâu. 0 = tự động.\n" +
                 "• Ảnh nền đen (logo trắng trên nền đen) sẽ coi nền đen là giấy: chỉ vẽ phần sáng.\n" +
                 "• Trước khi vẽ: chọn bút, màu mặc định (H=S=V=0), canvas trống và nền đúng màu của ảnh.",
