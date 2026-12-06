@@ -28,6 +28,8 @@ sealed class Step {
     data class CheckColor(val x: Float, val y: Float, val rgb: Int) : Step()
     /** Đánh dấu bắt đầu phần [index] (khi chia ảnh): không chạm gì lên màn hình, chỉ để cửa sổ xem đổi sang phần đó. */
     data class Part(val index: Int) : Step()
+    /** Xin các bước của phần [index] (xử lý khi tới lượt, để không dựng sẵn cả ảnh vào bộ nhớ). */
+    data class Load(val index: Int) : Step()
 }
 
 /** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
@@ -37,6 +39,7 @@ fun stepCostMs(step: Step): Long = 80L + when (step) {
     is Step.Tap -> 40L
     is Step.CheckColor -> 700L
     is Step.Part -> 0L
+    is Step.Load -> 0L
 }
 
 /** 75 giây → "01:15"; từ 1 giờ trở lên → "1:02:03". */
@@ -62,6 +65,9 @@ class GestureRunner(private val service: AccessibilityService) {
 
     /** Gọi (main thread) mỗi khi một bước chạy xong thành công. */
     var onStepCompleted: ((Step) -> Unit)? = null
+
+    /** Cung cấp các bước của phần [index]; phải gọi lại `deliver` (trên main thread) khi xong. Null = không chia phần. */
+    var partProvider: ((index: Int, deliver: (List<Step>) -> Unit) -> Unit)? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<Step>()
@@ -162,6 +168,23 @@ class GestureRunner(private val service: AccessibilityService) {
             is Step.Wait -> handler.postDelayed({ onStepDone(gen, step, true) }, step.ms)
             is Step.CheckColor -> handler.postDelayed({ checkColor(step, gen) }, 400L)
             is Step.Part -> handler.post { onStepDone(gen, step, true) }
+            is Step.Load -> {
+                val prov = partProvider
+                if (prov == null) {
+                    handler.post { onStepDone(gen, step, true) }
+                } else {
+                    // Chờ bên ngoài xử lý phần kế tiếp (luồng nền), rồi chèn các bước vào đầu hàng đợi.
+                    prov(step.index) { list ->
+                        if (gen == generation) {
+                            queue.addAll(0, list)
+                            val add = list.sumOf { stepCostMs(it) }
+                            queuedMs += add
+                            totalMs += add
+                            onStepDone(gen, step, true)
+                        }
+                    }
+                }
+            }
             is Step.Tap -> {
                 val path = Path().apply { moveTo(step.x, step.y) }
                 dispatch(step, gen, path, TAP_MS)
