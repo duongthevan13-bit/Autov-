@@ -23,7 +23,6 @@ import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Group
 import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
-import com.autodraw.app.image.TestImage
 import com.autodraw.app.service.DrawPlan
 import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.AutoDrawService
@@ -59,7 +58,6 @@ class OverlayController(
     private lateinit var groupBtns: Map<Group, Button>
     private lateinit var timeView: TextView
     private lateinit var collapseBtn: Button
-    private lateinit var maxBtn: Button
     private var tabBtns: List<Button> = emptyList()
     private var tabRow: View? = null
     private var subRows: List<View> = emptyList()
@@ -182,8 +180,7 @@ class OverlayController(
             button("Thử lớp") { runLayerTest() },
             button("Thử cọ") { runBrushTest() }
         )
-        maxBtn = button("") { toggleMax() }
-        val runRow = row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { runner.stop() }, maxBtn)
+        val runRow = row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { runner.stop() })
         val viewRow = row(frameBtn, button("Ẩn") { hide() })
         val groupRow = row(*groupBtns.values.toTypedArray())
 
@@ -351,19 +348,16 @@ class OverlayController(
         }
     }
 
-    /** Vẽ thử: vẽ hoa văn tròn có sẵn (ảnh nhúng) bằng đúng cách vẽ ảnh thật, chất lượng chuẩn, không chia phần. */
+    /** Vẽ thử: hoa văn tròn nét đen vẽ bằng các nét liền, khoảng 20 giây. */
     private fun runDrawTest() {
         stopEdit()
-        val test = TestImage.mandala()
-        if (test == null) {
-            toast("Không đọc được ảnh vẽ thử")
-            return
-        }
-        toast("Đang xử lý ảnh vẽ thử…")
-        buildAsync(test) { b ->
-            runner.partProvider = null
-            runner.start(b.steps)
-        }
+        val (w, h) = screenSize()
+        val c = cal.canvas()
+        val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
+        val steps = TestPlans.drawTest(px)
+        runner.partProvider = null
+        toast("Vẽ thử: nét đen, khoảng ${DrawPlan.estimateMs(steps) / 1000} giây")
+        runner.start(steps)
     }
 
     private fun runButtonTest() {
@@ -408,7 +402,7 @@ class OverlayController(
             }
         }.start()
     }
-
+    
     private fun runImage() {
         stopEdit()
         toast("Đang xử lý ảnh…")
@@ -479,17 +473,8 @@ class OverlayController(
         }.start()
     }
 
-    /** Bật/tắt MAX: 56 màu, so màu Lab, làm nét, lưới mịn và chia 16 phần (mỗi phần một khung hình riêng của HiPaint). */
-    private fun toggleMax() {
-        val on = !ImageStore.maxQuality(service)
-        ImageStore.setMaxQuality(service, on)
-        refreshViewLabels()
-        toast(if (on) "MAX bật: chia 16 mảnh, mỗi mảnh một khung hình riêng, đánh số 1–16 bằng bút ở góc để tự ghép. Hãy để HiPaint có đúng 1 khung trống trước khi vẽ" else "MAX tắt: vẽ một lần, chất lượng chuẩn")
-    }
-
     private fun refreshViewLabels() {
         if (panel == null) return
-        maxBtn.text = if (ImageStore.maxQuality(service)) "⭐ MAX: Bật" else "⭐ MAX: Tắt"
     }
 
     /** Vẽ vài nét ở các cỡ cọ khác nhau để đo và đặt đúng "Cỡ cọ tối đa" (xem README). */
@@ -499,7 +484,7 @@ class OverlayController(
         val c = cal.canvas()
         val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
         val fr = floatArrayOf(0.1f, 0.3f, 0.6f, 1f)
-                val max = ImageStore.brushMaxPx(service)
+        val max = ImageStore.brushMaxPx(service)
         val expect = fr.joinToString(", ") { (1 + it * (max - 1)).toInt().toString() }
         toast("Nét dự kiến dày (px): $expect — đo thực tế rồi chỉnh Cỡ cọ tối đa trong app")
         runner.start(TestPlans.brushTest(cal, w, h, px, fr))
@@ -538,7 +523,7 @@ class OverlayController(
                 gravity = Gravity.TOP or Gravity.START
                 if (Build.VERSION.SDK_INT >= 28) {
                     layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
             }
             wm.addView(ev, lp)
@@ -586,6 +571,6 @@ class OverlayController(
         } else {
             val dm = DisplayMetrics()
             wm.defaultDisplay.getRealMetrics(dm)
-                        dm.widthPixels to dm.heightPixels
+            dm.widthPixels to dm.heightPixels
         }
 }
