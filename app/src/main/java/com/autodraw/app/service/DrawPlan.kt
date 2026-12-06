@@ -212,6 +212,7 @@ object DrawPlan {
             is Step.Tap -> 40L
             is Step.CheckColor -> 700L
             is Step.Part -> 0L
+            is Step.Load -> 0L
         } + 80L
     }
 
