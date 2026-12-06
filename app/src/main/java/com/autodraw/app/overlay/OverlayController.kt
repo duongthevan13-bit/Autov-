@@ -23,6 +23,8 @@ import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Group
 import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
+import com.autodraw.app.service.BodyKind
+import com.autodraw.app.service.BodyPlanner
 import com.autodraw.app.service.DrawPlan
 import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.AutoDrawService
@@ -61,6 +63,7 @@ class OverlayController(
     private var tabBtns: List<Button> = emptyList()
     private var tabRow: View? = null
     private var subRows: List<View> = emptyList()
+    private var bodyBtns: List<Button> = emptyList()
     private var openTab = 1 // nhóm đang mở: 0 Thử, 1 Vẽ, 2 Xem, 3 Căn (-1 = đóng hết)
     private var collapsed = false
 
@@ -185,7 +188,14 @@ class OverlayController(
         val groupRow = row(*groupBtns.values.toTypedArray())
 
         // 4 nhóm: bấm tên nhóm để mở / đóng các nút của nhóm đó cho gọn.
-        subRows = listOf(testRow, runRow, viewRow, groupRow)
+        bodyBtns = listOf("Ảnh thường", "👕 Áo", "👖 Quần", "🙂 Đầu").mapIndexed { i, t -> button(t) { setBodyMode(i) } }
+        val bodyRow = row(*bodyBtns.toTypedArray())
+        val drawGroup = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(runRow)
+            addView(bodyRow)
+        }
+        subRows = listOf(testRow, drawGroup, viewRow, groupRow)
         val tabNames = listOf("🧪 Thử", "🎨 Vẽ", "🖼 Khung", "🎯 Căn")
         tabBtns = tabNames.mapIndexed { i, t -> button(t) { selectTab(i) } }
         val tr = row(*tabBtns.toTypedArray())
@@ -403,8 +413,69 @@ class OverlayController(
         }.start()
     }
     
+    /** Chọn kiểu vẽ: 0 = ảnh thường, 1 = Áo, 2 = Quần, 3 = Đầu (vẽ theo từng tab bộ phận của HiPaint). */
+    private fun setBodyMode(mode: Int) {
+        ImageStore.setBodyMode(service, mode)
+        refreshViewLabels()
+        toast(
+            if (mode == 0) "Vẽ ảnh thường"
+            else "${BodyKind.values()[mode - 1].label}: mở màn hình này trong HiPaint, để tab đầu tiên đang chọn, rồi bấm \"Vẽ ảnh\""
+        )
+    }
+
+    /** Phân tích ảnh 2D, cắt theo vùng từng bộ phận và vẽ dần từng tab (chuyển tab giữa các phần). */
+    private fun runBody() {
+        val kind = BodyKind.values()[ImageStore.bodyMode(service) - 1]
+        val bmp = ImageStore.load(service)
+        if (bmp == null) {
+            toast("Chưa chọn ảnh: mở app, bấm \"3. Chọn ảnh\"")
+            return
+        }
+        toast("Đang phân tích ảnh (${kind.label})…")
+        val (w, h) = screenSize()
+        val c = cal.canvas()
+        val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
+        val detail = ImageStore.detail(service)
+        val progressive = ImageStore.progressive(service)
+        val auto = ImageStore.strokeAuto(service)
+        val brushMax = ImageStore.brushMaxPx(service)
+        val maxQ = ImageStore.maxQuality(service)
+        Thread {
+            try {
+                val rows = ImagePlanner.effectiveRows(progressive, px.height())
+                val session = BodyPlanner.Session(bmp, cal, w, h, px, kind, detail, rows, auto, brushMax, maxQ)
+                val (_, steps) = session.stepsFor(0)
+                ui.post {
+                    if (panel == null) return@post
+                    val minutes = Math.round(DrawPlan.estimateMs(steps) * session.count / 60000.0).coerceAtLeast(1L)
+                    toast("${kind.label}: ${session.count} tab, khoảng $minutes phút")
+                    runner.partProvider = { index, deliver ->
+                        Thread {
+                            try {
+                                val (_, next) = session.stepsFor(index)
+                                ui.post { deliver(next) }
+                            } catch (e: Throwable) {
+                                ui.post {
+                                    toast("Lỗi xử lý tab ${index + 1} (thiếu RAM?): đã dừng")
+                                    runner.stop()
+                                }
+                            }
+                        }.start()
+                    }
+                    runner.start(steps)
+                }
+            } catch (e: Throwable) {
+                ui.post { toast("Lỗi phân tích ảnh (thiếu RAM?): giảm Progressive hoặc tắt MAX") }
+            }
+        }.start()
+    }
+
     private fun runImage() {
         stopEdit()
+        if (ImageStore.bodyMode(service) != 0) {
+            runBody()
+            return
+        }
         toast("Đang xử lý ảnh…")
         buildAsync { b ->
             refreshViewLabels()
@@ -424,9 +495,7 @@ class OverlayController(
                             toast("Lỗi xử lý phần ${index + 1} (thiếu RAM?): đã dừng. Tắt MAX hoặc giảm Progressive")
                             runner.stop()
                         }
-                    }
-                }.start()
-            }
+            }.start()
             runner.start(b.steps)
         }
     }
@@ -475,6 +544,8 @@ class OverlayController(
 
     private fun refreshViewLabels() {
         if (panel == null) return
+        val mode = ImageStore.bodyMode(service)
+        bodyBtns.forEachIndexed { i, b -> b.background = rounded(if (i == mode) 0xFF0A99FF.toInt() else 0xFF37474F.toInt(), 8) }
     }
 
     /** Vẽ vài nét ở các cỡ cọ khác nhau để đo và đặt đúng "Cỡ cọ tối đa" (xem README). */
@@ -573,4 +644,4 @@ class OverlayController(
             wm.defaultDisplay.getRealMetrics(dm)
             dm.widthPixels to dm.heightPixels
         }
-}
+        }
