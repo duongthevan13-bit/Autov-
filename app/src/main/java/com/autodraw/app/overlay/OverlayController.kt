@@ -586,4 +586,6 @@ class OverlayController(
         } else {
             val dm = DisplayMetrics()
             wm.defaultDisplay.getRealMetrics(dm)
-            dm.widthPixels to
+                        dm.widthPixels to dm.heightPixels
+        }
+}
