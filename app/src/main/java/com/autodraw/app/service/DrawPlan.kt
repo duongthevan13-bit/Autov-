@@ -40,7 +40,9 @@ object DrawPlan {
         h: Int,
         canvas: RectF,
         auto: Boolean = false,
-        brushMaxPx: Int = 100
+        brushMaxPx: Int = 100,
+        /** Giá trị H, S, V đang đặt trong HiPaint; được cập nhật khi xong để phần ảnh kế tiếp nối tiếp đúng. */
+        state: FloatArray = FloatArray(3)
     ): List<Step> {
         fun pt(t: Target): PointF {
             val p = cal.point(t)
@@ -50,6 +52,7 @@ object DrawPlan {
         val sat = Slider(pt(Target.SAT_MIN), pt(Target.SAT_MAX), 0f)
         val vl = Slider(pt(Target.VAL_MIN), pt(Target.VAL_MAX), 0f)
         val size = Slider(pt(Target.BRUSH_SIZE_MIN), pt(Target.BRUSH_SIZE_MAX), -1f) // -1 = chưa biết
+        hue.value = state[0]; sat.value = state[1]; vl.value = state[2]
         val colorBtn = pt(Target.BTN_COLOR)
         val penBtn = pt(Target.TOOL_PEN)
         val close = pt(Target.CLOSE_EMPTY)
@@ -197,6 +200,7 @@ object DrawPlan {
                 if (thick.isNotEmpty()) { setSize(thickF); steps.addAll(thick) }
             }
         }
+        state[0] = hue.value; state[1] = sat.value; state[2] = vl.value
         return steps
     }
 
@@ -207,6 +211,7 @@ object DrawPlan {
             is Step.Wait -> it.ms
             is Step.Tap -> 40L
             is Step.CheckColor -> 700L
+            is Step.Part -> 0L
         } + 80L
     }
 
