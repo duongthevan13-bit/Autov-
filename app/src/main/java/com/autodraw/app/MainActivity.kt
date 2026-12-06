@@ -236,14 +236,16 @@ class MainActivity : Activity() {
             "• Bật dịch vụ VẼ TRANH AUTU trong Cài đặt trợ năng.\n" +
                 "• Nếu Android chặn: Cài đặt → Ứng dụng → VẼ TRANH AUTU → ⋮ → \"Cho phép cài đặt bị hạn chế\", rồi bật lại.\n" +
                 "• Mở HiPaint, dùng bảng nổi. Bảng có 4 nhóm, bấm tên nhóm để mở:\n" +
-                "   🧪 Thử: Vẽ thử (vẽ hoa văn tròn có sẵn), Thử nút, Thử lớp, Thử cọ.\n" +
-                "   🎨 Vẽ: Vẽ ảnh, Tạm dừng, Dừng.\n" +
+                "   🧪 Thử: Vẽ thử (hoa văn nét đen, khoảng 20 giây), Thử nút, Thử lớp, Thử cọ.\n" +
+                "   🎨 Vẽ: Vẽ ảnh, Tạm dừng, Dừng. (Bật/tắt MAX ở màn hình chính.)\n" +
                 "   🖼 Khung: Khung + bóng (kéo khung, hình hiện ngay trong khung đúng như sẽ vẽ; kéo xong tự lưu), Ẩn.\n" +
                 "   🎯 Căn: Công cụ, Màu, Lớp (kéo dấu + vào đúng nút).\n" +
                 "• Chọn ảnh ở đây, xem trước bản gom màu, rồi bấm \"Vẽ ảnh\" trong nhóm Vẽ.\n" +
                 "• Nút ⭐ MAX (ở đây hoặc trong nhóm Vẽ) gộp mọi thứ đẹp nhất: 56 màu, so màu Lab, làm nét, lưới mịn, chia 16 mảnh; mỗi mảnh vẽ đầy khung trên một khung hình mới của HiPaint (app tự bấm nút + ở thanh dưới cùng) và có số 1–16 viết bằng bút ở góc để tự ghép. Bắt đầu khi HiPaint chỉ có 1 khung trống. Rất lâu, nên cắm sạc.\n" +
                 "• Progressive: số hàng của lưới vẽ; càng cao càng nét nhưng càng lâu. 0 = tự động.\n" +
                 "• Nền bỏ đi (không vẽ) = màu tím rất nhạt độ đậm 1–5%, ví dụ #FCF9FD. Muốn bỏ nền nào thì tô nền đó đúng màu này (hoặc dùng PNG nền trong suốt). Màu trắng sẽ được vẽ.\n" +
+                "• Viết liền: các đoạn cùng màu nằm cạnh nhau được vẽ bằng một nét liền; bút chỉ nhấc lên khi đổi màu hoặc hết đường nối.\n" +
+                "• Hai loại bút: màu tối (nét viền, lông mi, đường nét khó) vẽ bằng loại bút thứ 1; các màu phủ diện tích vẽ bằng loại bút thứ 2 (trong hàng 7 loại bút của HiPaint). Bắt đầu hãy để HiPaint đang chọn bút thứ 1. Nếu app bấm sai loại bút, căn lại hai điểm Cọ1 và Cọ7 ở nhóm Căn: Công cụ.\n" +
                 "• Ảnh nền đen (logo trắng trên nền đen) sẽ coi nền đen là giấy: chỉ vẽ phần sáng.\n" +
                 "• Trước khi vẽ: chọn bút, màu mặc định (H=S=V=0), canvas trống và nền đúng màu của ảnh.",
             13f, false, muted
