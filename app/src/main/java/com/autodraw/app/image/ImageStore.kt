@@ -92,6 +92,13 @@ object ImageStore {
         prefs(ctx).edit().putInt("progressive", n.coerceIn(0, MAX_PROGRESSIVE)).apply()
     }
 
+    /** 0 = ảnh thường; 1 = Áo; 2 = Quần; 3 = Đầu (vẽ lần lượt trên các tab bộ phận của HiPaint). */
+    fun bodyMode(ctx: Context): Int = prefs(ctx).getInt("body_mode", 0).coerceIn(0, 3)
+
+    fun setBodyMode(ctx: Context, m: Int) {
+        prefs(ctx).edit().putInt("body_mode", m.coerceIn(0, 3)).apply()
+    }
+
     /** MAX bật thì tự chia ảnh thành 16 phần (mỗi phần vẽ trên một khung hình riêng của HiPaint); tắt thì không chia. */
     fun parts(ctx: Context): Int = if (maxQuality(ctx)) 16 else 1
 
