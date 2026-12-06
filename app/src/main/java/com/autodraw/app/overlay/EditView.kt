@@ -42,7 +42,8 @@ class EditView(
     private val paintLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 3 * dp; color = green
     }
-    private val paintFill = Paint().apply { style = Paint.Style.FILL; color = 0x2200E676 }
+    /** Nền khung: màu tím rất nhạt (~3%) để không che hình bóng. */
+    private val paintFill = Paint().apply { style = Paint.Style.FILL; color = 0x089C27B0 }
     private val paintHandle = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = green }
     private val paintMark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 2 * dp; color = orange
