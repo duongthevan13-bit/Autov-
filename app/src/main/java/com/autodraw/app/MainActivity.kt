@@ -141,6 +141,23 @@ class MainActivity : Activity() {
             }
             startActivityForResult(Intent.createChooser(i, "Chọn ảnh"), REQ_IMAGE)
         })
+        // Chú ý khi thêm ảnh: nền bỏ đi phải là màu tím rất nhạt.
+        column.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(0xFFF3E5F5.toInt(), 12, 0xFFCE93D8.toInt())
+            setPadding(px(12), px(10), px(12), px(10))
+            layoutParams = lp(10)
+            addView(View(this@MainActivity).apply {
+                background = shape(ImagePlanner.PAPER_PURPLE, 6, 0xFF9C27B0.toInt())
+                layoutParams = LinearLayout.LayoutParams(px(36), px(36))
+            })
+            addView(text(
+                "⚠ Chú ý: phần nền muốn BỎ (không vẽ) phải là một màu phẳng tím rất nhạt, độ đậm 1–5% (ví dụ ${ImagePlanner.PAPER_HEX}). " +
+                    "Màu trắng giờ được VẼ như mọi màu khác. Ảnh PNG có phần trong suốt cũng được bỏ phần đó.",
+                12f, false, 0xFF4A148C.toInt()
+            ).apply { setPadding(px(12), 0, 0, 0) })
+        })
 
         // Thẻ cài đặt: chỉ còn Progressive (các mục khác đã cố định).
         val settings = card()
@@ -226,6 +243,7 @@ class MainActivity : Activity() {
                 "• Chọn ảnh ở đây, xem trước bản gom màu, rồi bấm \"Vẽ ảnh\" trong nhóm Vẽ.\n" +
                 "• Nút ⭐ MAX (ở đây hoặc trong nhóm Vẽ) gộp mọi thứ đẹp nhất: 56 màu, so màu Lab, làm nét, lưới mịn, chia 16 mảnh; mỗi mảnh vẽ đầy khung trên một khung hình mới của HiPaint (app tự bấm nút + ở thanh dưới cùng) và có số 1–16 viết bằng bút ở góc để tự ghép. Bắt đầu khi HiPaint chỉ có 1 khung trống. Rất lâu, nên cắm sạc.\n" +
                 "• Progressive: số hàng của lưới vẽ; càng cao càng nét nhưng càng lâu. 0 = tự động.\n" +
+                "• Nền bỏ đi (không vẽ) = màu tím rất nhạt độ đậm 1–5%, ví dụ #FCF9FD. Muốn bỏ nền nào thì tô nền đó đúng màu này (hoặc dùng PNG nền trong suốt). Màu trắng sẽ được vẽ.\n" +
                 "• Ảnh nền đen (logo trắng trên nền đen) sẽ coi nền đen là giấy: chỉ vẽ phần sáng.\n" +
                 "• Trước khi vẽ: chọn bút, màu mặc định (H=S=V=0), canvas trống và nền đúng màu của ảnh.",
             13f, false, muted
@@ -302,7 +320,7 @@ class MainActivity : Activity() {
                     val rowPx = (px.height() / plan.gridH).toInt()
                     val msg = "~${DrawPlan.drawStrokeCount(steps)} nét/phần, ${plan.colors.size} màu, lưới ${plan.gridW}×${plan.gridH}\n" +
                         "⏱ Ước tính cả ảnh: ${formatDuration(ms)} (vẽ ngay thì xong lúc $finish)\n" +
-                        "Mỗi hàng cao ~$rowPx px. Vùng xám nhạt = giấy, không vẽ."
+                        "Mỗi hàng cao ~$rowPx px. Vùng xám nhạt = nền tím nhạt (1–5%), không vẽ."
                     runOnUiThread {
                         if (my == planVersion) {
                             session = ss
