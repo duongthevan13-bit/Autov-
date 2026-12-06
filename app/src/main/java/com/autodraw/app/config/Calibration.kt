@@ -35,6 +35,8 @@ enum class Target(
     BRUSH_TYPE_LAST("Cọ7", "Loại cọ thứ 7 (cuối hàng)", 624f, 1288f, Group.TOOLS),
     BRUSH_SIZE_MIN("Cỡ-", "Thanh cỡ cọ: đầu trái", 60f, 1192f, Group.TOOLS),
     BRUSH_SIZE_MAX("Cỡ+", "Thanh cỡ cọ: đầu phải", 576f, 1192f, Group.TOOLS),
+    /** Giữa chip đầu tiên của thanh tab bộ phận (Ngực / Eo / Tóc mái…) ở trên canvas; chỉ cần đúng hàng (y). */
+    PART_TAB("Tab", "Tab bộ phận đầu tiên (hàng tab trên canvas)", 104f, 212f, Group.TOOLS),
 
     // ----- Nhóm 2: bảng màu HSVA -----
     HUE_MIN("H-", "Thanh H: đầu trái", 224f, 755f, Group.COLOR),
