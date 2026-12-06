@@ -33,6 +33,94 @@ object DrawPlan {
     /** Cỡ cọ tối thiểu giả định (px) của app vẽ; cỡ ở đầu phải thanh do người dùng đặt (brushMaxPx). */
     private const val BRUSH_MIN_PX = 1f
 
+    /**
+     * Loại bút (thứ tự trong hàng 7 loại bút của HiPaint, đếm từ 0).
+     * Bút thứ 1 (số 0) = bút VIỀN nét khó; bút thứ 2 (số 1) = bút TÔ các màu phủ diện tích.
+     * Khi bắt đầu HiPaint đang chọn bút thứ 1.
+     */
+    private const val LINE_PEN = 0
+    private const val FILL_PEN = 1
+
+    /** Màu tối (V ≤ ngưỡng này) là nét viền: vẽ bằng bút viền. */
+    private const val OUTLINE_V = 0.32f
+
+    /** Độ dài tối đa (px) của một nét liền, để mỗi cử chỉ không quá dài. */
+    private const val MAX_CHAIN_PX = 5000f
+
+    private class Chain(val pts: List<PointF>, val len: Float, val first: ImagePlanner.Seg)
+
+    /**
+     * Nối các đoạn ngang cùng màu nằm ở hàng liền kề (chồng nhau theo x) thành MỘT nét liền: bút không nhấc lên,
+     * đi hết đoạn này rồi xuống hàng dưới tại chỗ hai đoạn chồng nhau (nên không tô lấn sang màu khác) và đi tiếp.
+     * Bút chỉ "nhảy" (nét mới) khi không còn đoạn cùng màu nối được.
+     */
+    private fun buildChains(segs: List<ImagePlanner.Seg>, gh: Int, canvas: RectF, cellW: Float, cellH: Float): List<Chain> {
+        if (segs.isEmpty()) return emptyList()
+        val sorted = segs.sortedWith(compareBy({ it.row }, { it.x0 }))
+        val n = sorted.size
+        val rowStart = IntArray(gh + 2)
+        for (sg in sorted) rowStart[sg.row + 1]++
+        for (r in 1..gh + 1) rowStart[r] += rowStart[r - 1]
+        val used = BooleanArray(n)
+        fun xl(sg: ImagePlanner.Seg) = canvas.left + (sg.x0 + 0.25f) * cellW
+        fun xr(sg: ImagePlanner.Seg) = canvas.left + (sg.x1 + 0.75f) * cellW
+        fun yy(sg: ImagePlanner.Seg) = canvas.top + (sg.row + 0.5f) * cellH
+        val chains = ArrayList<Chain>()
+        for (i in 0 until n) {
+            if (used[i]) continue
+            used[i] = true
+            var cur = i
+            val pts = ArrayList<PointF>()
+            var len = 0f
+            var curX = xl(sorted[i])
+            var curY = yy(sorted[i])
+            pts.add(PointF(curX, curY))
+            fun go(x: Float, y: Float) {
+                len += abs(x - curX) + abs(y - curY)
+                pts.add(PointF(x, y))
+                curX = x
+                curY = y
+            }
+            go(xr(sorted[i]), curY)
+            while (len < MAX_CHAIN_PX) {
+                val sg = sorted[cur]
+                val r2 = sg.row + 1
+                if (r2 >= gh) break
+                // Tìm (nhị phân) đoạn đầu tiên ở hàng dưới có x1 >= sg.x0, rồi lấy đoạn chưa dùng chồng lên sg.
+                var lo = rowStart[r2]
+                var hi = rowStart[r2 + 1]
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (sorted[mid].x1 >= sg.x0) hi = mid else lo = mid + 1
+                }
+                var nxt = -1
+                var j = lo
+                val end = rowStart[r2 + 1]
+                while (j < end) {
+                    val t = sorted[j]
+                    if (t.x0 > sg.x1) break
+                    if (!used[j]) { nxt = j; break }
+                    j++
+                }
+                if (nxt < 0) break
+                val t = sorted[nxt]
+                used[nxt] = true
+                val ovLo = canvas.left + (max(sg.x0, t.x0) + 0.25f) * cellW
+                val ovHi = canvas.left + (min(sg.x1, t.x1) + 0.75f) * cellW
+                val linkX = curX.coerceIn(ovLo, max(ovLo, ovHi))
+                go(linkX, curY)
+                val ny = yy(t)
+                go(linkX, ny)
+                val a = xl(t)
+                val b = xr(t)
+                if (abs(linkX - a) <= abs(linkX - b)) { go(a, ny); go(b, ny) } else { go(b, ny); go(a, ny) }
+                cur = nxt
+            }
+            chains.add(Chain(pts, len, sorted[i]))
+        }
+        return chains
+    }
+
     fun toSteps(
         plan: ImagePlanner.Plan,
         cal: Calibration,
@@ -42,7 +130,7 @@ object DrawPlan {
         auto: Boolean = false,
         brushMaxPx: Int = 100,
         /** Giá trị H, S, V đang đặt trong HiPaint; được cập nhật khi xong để phần ảnh kế tiếp nối tiếp đúng. */
-        state: FloatArray = FloatArray(3)
+        state: FloatArray = FloatArray(4)
     ): List<Step> {
         fun pt(t: Target): PointF {
             val p = cal.point(t)
@@ -53,6 +141,7 @@ object DrawPlan {
         val vl = Slider(pt(Target.VAL_MIN), pt(Target.VAL_MAX), 0f)
         val size = Slider(pt(Target.BRUSH_SIZE_MIN), pt(Target.BRUSH_SIZE_MAX), -1f) // -1 = chưa biết
         hue.value = state[0]; sat.value = state[1]; vl.value = state[2]
+        var penMode = if (state.size > 3) state[3].toInt() else 0 // số thứ tự loại bút đang chọn (0 = bút thứ 1)
         val colorBtn = pt(Target.BTN_COLOR)
         val penBtn = pt(Target.TOOL_PEN)
         val close = pt(Target.CLOSE_EMPTY)
@@ -86,6 +175,17 @@ object DrawPlan {
             steps.add(Step.Tap(close.x, close.y))
             steps.add(Step.Wait(900))
             size.value = f
+        }
+
+        /** Đổi loại bút: bấm công cụ bút (mở bảng), chọn loại bút thứ [type], rồi đóng bảng. */
+        fun selectPen(type: Int) {
+            val p = cal.spread(Target.BRUSH_TYPE_FIRST, Target.BRUSH_TYPE_LAST, type, 7)
+            steps.add(Step.Tap(penBtn.x, penBtn.y))
+            steps.add(Step.Wait(900))
+            steps.add(Step.Tap(p.x * w, p.y * h))
+            steps.add(Step.Wait(500))
+            steps.add(Step.Tap(close.x, close.y))
+            steps.add(Step.Wait(900))
         }
 
         /** Nét ngang từ mép trái xa tới mép phải xb, cỡ cọ d; thu đầu mút vào d/2 (đầu cọ tròn). */
@@ -123,15 +223,15 @@ object DrawPlan {
             steps.add(Step.Wait(900))
 
             if (!auto) {
-                // Kiểu thủ công (như cũ).
-                for (seg in c.segs) {
-                    val x0 = canvas.left + (seg.x0 + 0.25f) * cellW
-                    val x1 = canvas.left + (seg.x1 + 0.75f) * cellW
-                    val y = canvas.top + (seg.row + 0.5f) * cellH
-                    val len = x1 - x0
-                    val parts = ceil(len / 30f).toInt().coerceAtLeast(1)
-                    val pts = (0..parts).map { PointF(x0 + len * it / parts, y) }
-                    steps.add(Step.Stroke(pts, (60 + len * 0.9f).toLong(), seg, c.rgb))
+                // Màu tối = nét viền: bút thứ 1; các màu còn lại tô bằng bút thứ 2.
+                val want = if (c.v <= OUTLINE_V) LINE_PEN else FILL_PEN
+                if (want != penMode) {
+                    selectPen(want)
+                    penMode = want
+                }
+                // Viết liền: các đoạn cùng màu nối nhau thành một nét, chỉ nhấc bút khi hết đường nối.
+                for (ch in buildChains(c.segs, gh, canvas, cellW, cellH)) {
+                    steps.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
                 }
                 continue
             }
@@ -201,6 +301,7 @@ object DrawPlan {
             }
         }
         state[0] = hue.value; state[1] = sat.value; state[2] = vl.value
+        if (state.size > 3) state[3] = penMode.toFloat()
         return steps
     }
 
