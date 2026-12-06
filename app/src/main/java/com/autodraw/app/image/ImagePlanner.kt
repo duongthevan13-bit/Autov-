@@ -74,6 +74,14 @@ object ImagePlanner {
         return Plan(gw, gh, plan.colors + col, plan.preview)
     }
 
+    /** Màu nền "giấy" (không vẽ): tím nhạt độ đậm khoảng 3% = #FCF9FD. Ảnh muốn bỏ nền thì tô nền đúng màu này (1–5% đều được). */
+    val PAPER_PURPLE: Int = Color.rgb(252, 249, 253)
+    const val PAPER_HEX = "#FCF9FD"
+
+    /** Tím rất nhạt: sắc tím (240°–330°), độ bão hoà khoảng 0,3%–6,5% (tương ứng độ đậm tím 1–5%), còn rất sáng. */
+    fun isPaperPurple(h: Float, s: Float, v: Float): Boolean =
+        s in 0.003f..0.065f && v >= 0.88f && h in 240f..330f
+
     /** Chế độ MAX: số màu, độ rộng lưới khi Progressive = 0. */
     const val MAX_COLORS = 56
     const val MAX_GRID_W = 720
@@ -184,6 +192,17 @@ object ImagePlanner {
             lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
         }
 
+        // Nền "giấy" = màu TÍM rất nhạt (độ đậm 1–5%): nhận ra từng ô ngay từ đầu, không đưa vào gom màu và không vẽ.
+        // Màu trắng thật KHÔNG còn là giấy nữa (sẽ được vẽ). Chế độ nền đen vẫn dùng quy tắc nền đen.
+        val paperPx = BooleanArray(n)
+        if (!darkPaper) {
+            val hv = FloatArray(3)
+            for (i in 0 until n) {
+                Color.RGBToHSV(r[i].roundToInt().coerceIn(0, 255), g[i].roundToInt().coerceIn(0, 255), b[i].roundToInt().coerceIn(0, 255), hv)
+                if (isPaperPurple(hv[0], hv[1], hv[2])) paperPx[i] = true
+            }
+        }
+
         // MAX: làm nét nhẹ để giữ chữ nhỏ / nét khắc trước khi gom màu.
         if (maxQuality) {
             sharpen(r, g, b, gw, gh, 0.4f)
@@ -203,7 +222,8 @@ object ImagePlanner {
 
         // k-means chạy trên mẫu con cho nhanh.
         val stepS = maxOf(1, n / (if (maxQuality) 60000 else 40000))
-        val sample = (0 until n step stepS).sortedBy { lum[it] }
+        var sample = (0 until n step stepS).filter { !paperPx[it] }.sortedBy { lum[it] }
+        if (sample.isEmpty()) sample = listOf(0) // toàn ảnh là giấy: giữ một mẫu cho đủ điều kiện chạy
         val sn = sample.size
         val c0 = FloatArray(k)
         val c1 = FloatArray(k)
@@ -263,7 +283,7 @@ object ImagePlanner {
                 c0[c] = s0[c] / cnt[c]; c1[c] = s1[c] / cnt[c]; c2[c] = s2[c] / cnt[c]
             }
         }
-        for (i in 0 until n) assignOne(i)
+        for (i in 0 until n) { if (paperPx[i]) label[i] = k else assignOne(i) } // nhãn k = giấy tím
 
         // Màu thật của mỗi cụm = trung bình RGB của mọi ô thuộc cụm.
         val cr = FloatArray(k)
@@ -273,6 +293,7 @@ object ImagePlanner {
             val cnt = IntArray(k)
             for (i in 0 until n) {
                 val c = label[i]
+                if (c == k) continue
                 cr[c] += r[i]; cg[c] += g[i]; cb[c] += b[i]; cnt[c]++
             }
             for (c in 0 until k) if (cnt[c] > 0) { cr[c] /= cnt[c]; cg[c] /= cnt[c]; cb[c] /= cnt[c] }
@@ -280,7 +301,7 @@ object ImagePlanner {
 
         // Lọc đa số 3x3 để bỏ các điểm lẻ (ít nét hơn, tranh sạch hơn).
         val smooth = IntArray(n)
-        val votes = IntArray(k)
+        val votes = IntArray(k + 1)
         if (d > 0) System.arraycopy(label, 0, smooth, 0, n)
         else for (y in 0 until gh) for (x in 0 until gw) {
             votes.fill(0)
@@ -290,20 +311,24 @@ object ImagePlanner {
                 if (yy in 0 until gh && xx in 0 until gw) votes[label[yy * gw + xx]]++
             }
             var best = label[y * gw + x]
-            for (c in 0 until k) if (votes[c] > votes[best]) best = c
+            for (c in 0..k) if (votes[c] > votes[best]) best = c
             smooth[y * gw + x] = best
         }
 
         // Thông tin từng cụm màu.
         val hsv = FloatArray(3)
-        val count = IntArray(k)
+        val count = IntArray(k + 1)
         for (i in 0 until n) count[smooth[i]]++
         class Cluster(val id: Int, val rgb: Int, val h: Float, val s: Float, val v: Float, val lum: Float, val paper: Boolean)
-        val clusters = (0 until k).filter { count[it] > 0 }.map { c ->
-            val rgb = Color.rgb(cr[c].roundToInt().coerceIn(0, 255), cg[c].roundToInt().coerceIn(0, 255), cb[c].roundToInt().coerceIn(0, 255))
-            Color.colorToHSV(rgb, hsv)
-            val l = 0.299f * cr[c] + 0.587f * cg[c] + 0.114f * cb[c]
-            Cluster(c, rgb, hsv[0], hsv[1], hsv[2], l, if (darkPaper) hsv[2] <= 0.12f else (hsv[2] >= 0.93f && hsv[1] <= 0.10f))
+        val clusters = (0..k).filter { count[it] > 0 }.map { c ->
+            if (c == k) {
+                Cluster(k, PAPER_PURPLE, 285f, 0.016f, 0.99f, 250f, true) // giấy tím: không vẽ
+            } else {
+                val rgb = Color.rgb(cr[c].roundToInt().coerceIn(0, 255), cg[c].roundToInt().coerceIn(0, 255), cb[c].roundToInt().coerceIn(0, 255))
+                Color.colorToHSV(rgb, hsv)
+                val l = 0.299f * cr[c] + 0.587f * cg[c] + 0.114f * cb[c]
+                Cluster(c, rgb, hsv[0], hsv[1], hsv[2], l, if (darkPaper) hsv[2] <= 0.12f else isPaperPurple(hsv[0], hsv[1], hsv[2]))
+            }
         }
 
         // Cụm gần trắng coi như giấy: không vẽ. Vẽ sáng → tối để nét tối đè lên cuối.
@@ -386,7 +411,7 @@ object ImagePlanner {
             val inner = shrink(src, iw, ih)
             val out = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
             val cv = Canvas(out)
-            cv.drawColor(if (darkPaper) Color.BLACK else Color.WHITE)
+            cv.drawColor(if (darkPaper) Color.BLACK else PAPER_PURPLE)
             cv.drawBitmap(inner, (gw - iw) / 2f, (gh - ih) / 2f, null)
             out
         }
