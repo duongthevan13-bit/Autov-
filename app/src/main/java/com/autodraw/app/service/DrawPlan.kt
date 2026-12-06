@@ -314,6 +314,7 @@ object DrawPlan {
             is Step.CheckColor -> 700L
             is Step.Part -> 0L
             is Step.Load -> 0L
+            is Step.NextTab -> 1500L
         } + 80L
     }
 
