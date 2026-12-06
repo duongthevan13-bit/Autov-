@@ -262,7 +262,7 @@ object ImagePlanner {
                 var dl = Float.MAX_VALUE; var dr = 0f; var dg = 0f; var db = 0f
                 for (dy in 0..1) for (dx in 0..1) {
                     val c = bp[(2 * y + dy) * bw + 2 * x + dx]
-                    val rr = Color.red(c).toFloat(); val gg = Color.green(c).toFloat(); val bb = Color.blue(c).toFloat()
+                                        val rr = Color.red(c).toFloat(); val gg = Color.green(c).toFloat(); val bb = Color.blue(c).toFloat()
                     sr += rr; sg += gg; sb += bb
                     val l = 0.299f * rr + 0.587f * gg + 0.114f * bb
                     if (l < dl) { dl = l; dr = rr; dg = gg; db = bb }
@@ -400,58 +400,6 @@ object ImagePlanner {
                 if (yy in 0 until gh && xx in 0 until gw) votes[label[yy * gw + xx]]++
             }
             var best = label[y * gw + x]
-            for (c in 0..k) if (votes[c] > votes[best]) best = c
-            smooth[y * gw + x] = best
-        }
-
-        // Thông tin từng cụm màu.
-        val hsv = FloatArray(3)
-        val count = IntArray(k + 1)
-        for (i in 0 until n) count[smooth[i]]++
-        class Cluster(val id: Int, val rgb: Int, val h: Float, val s: Float, val v: Float, val lum: Float, val paper: Boolean)
-        val clusters = (0..k).filter { count[it] > 0 }.map { c ->
-            if (c == k) {
-                Cluster(k, PAPER_PURPLE, 285f, 0.016f, 0.99f, 250f, true) // giấy tím: không vẽ
-            } else {
-                val rgb = Color.rgb(cr[c].roundToInt().coerceIn(0, 255), cg[c].roundToInt().coerceIn(0, 255), cb[c].roundToInt().coerceIn(0, 255))
-                Color.colorToHSV(rgb, hsv)
-                val l = 0.299f * cr[c] + 0.587f * cg[c] + 0.114f * cb[c]
-                Cluster(c, rgb, hsv[0], hsv[1], hsv[2], l, if (darkPaper) hsv[2] <= 0.12f else isPaperPurple(hsv[0], hsv[1], hsv[2]))
-            }
-        }
-
-        // Cụm gần trắng coi như giấy: không vẽ. Vẽ sáng → tối để nét tối đè lên cuối.
-        // Một lượt quét duy nhất cho mọi màu (thay vì quét cả lưới cho từng màu).
-        val segsById = HashMap<Int, ArrayList<Seg>>()
-        for (cl in clusters) if (!cl.paper) segsById[cl.id] = ArrayList()
-        for (y in 0 until gh) {
-            val base = y * gw
-            var x = 0
-            while (x < gw) {
-                val id = smooth[base + x]
-                var e = x
-                while (e + 1 < gw && smooth[base + e + 1] == id) e++
-                segsById[id]?.add(Seg(y, x, e))
-                x = e + 1
-            }
-        }
-        val planned = clusters.filter { !it.paper }.sortedByDescending { it.lum }.map { cl ->
-            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, segsById[cl.id] ?: ArrayList())
-        }
-
-        // Ảnh xem trước.
-        val paperById = clusters.associate { it.id to it.paper }
-        val rgbById = clusters.associate { it.id to it.rgb }
-        val small = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
-        val paperCol = if (darkPaper) 0xFF010101.toInt() else 0xFFF2F2F2.toInt()
-        val outPx = IntArray(n)
-        for (i in 0 until n) {
-            val id = smooth[i]
-            outPx[i] = if (paperById[id] == true) paperCol else (rgbById[id] ?: Color.WHITE)
-        }
-        small.setPixels(outPx, 0, gw, 0, 0, gw, gh)
-        val scale = (480 / gw).coerceAtLeast(1)
-                    var best = label[y * gw + x]
             for (c in 0..k) if (votes[c] > votes[best]) best = c
             smooth[y * gw + x] = best
         }
