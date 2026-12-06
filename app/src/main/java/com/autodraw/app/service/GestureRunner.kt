@@ -2,6 +2,7 @@ package com.autodraw.app.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Color
 import android.graphics.PointF
@@ -30,6 +31,11 @@ sealed class Step {
     data class Part(val index: Int) : Step()
     /** Xin các bước của phần [index] (xử lý khi tới lượt, để không dựng sẵn cả ảnh vào bộ nhớ). */
     data class Load(val index: Int) : Step()
+    /**
+     * Chuyển sang tab bộ phận kế tiếp: chụp màn hình, tìm ô xanh đang chọn ở hàng [y], bấm ngay bên phải nó.
+     * Không chụp được thì bấm tại [fallbackX].
+     */
+    data class NextTab(val y: Float, val fallbackX: Float) : Step()
 }
 
 /** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
@@ -40,6 +46,7 @@ fun stepCostMs(step: Step): Long = 80L + when (step) {
     is Step.CheckColor -> 700L
     is Step.Part -> 0L
     is Step.Load -> 0L
+    is Step.NextTab -> 1500L
 }
 
 /** 75 giây → "01:15"; từ 1 giờ trở lên → "1:02:03". */
@@ -168,6 +175,7 @@ class GestureRunner(private val service: AccessibilityService) {
             is Step.Wait -> handler.postDelayed({ onStepDone(gen, step, true) }, step.ms)
             is Step.CheckColor -> handler.postDelayed({ checkColor(step, gen) }, 400L)
             is Step.Part -> handler.post { onStepDone(gen, step, true) }
+            is Step.NextTab -> handler.postDelayed({ nextTab(step, gen, 0) }, 300L)
             is Step.Load -> {
                 val prov = partProvider
                 if (prov == null) {
@@ -202,6 +210,75 @@ class GestureRunner(private val service: AccessibilityService) {
                 }
             }
         }
+    }
+
+    private fun nextTab(step: Step.NextTab, gen: Int, attempt: Int) {
+        val svc = service as? AutoDrawService
+        if (gen != generation) {
+            onStepDone(gen, step, true)
+            return
+        }
+        if (svc == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            tapTab(step, gen, step.fallbackX)
+            return
+        }
+        svc.grabScreen { bmp ->
+            if (gen != generation) {
+                bmp?.recycle()
+                onStepDone(gen, step, true)
+                return@grabScreen
+            }
+            var right = -1
+            var w = 0
+            if (bmp != null) {
+                w = bmp.width
+                right = selectedChipRight(bmp, step.y.toInt())
+                bmp.recycle()
+            }
+            when {
+                right < 0 -> tapTab(step, gen, step.fallbackX)
+                right > w * 0.88f && attempt == 0 -> {
+                    // Ô đang chọn sát mép phải: vuốt thanh tab sang trái cho lộ tab kế rồi dò lại.
+                    val path = Path().apply { moveTo(w * 0.85f, step.y); lineTo(w * 0.30f, step.y) }
+                    dispatchThen(path, 350L) { handler.postDelayed({ nextTab(step, gen, 1) }, 500L) }
+                }
+                else -> tapTab(step, gen, Math.min(right + 45f, w * 0.94f))
+            }
+        }
+    }
+
+    private fun tapTab(step: Step.NextTab, gen: Int, x: Float) {
+        val path = Path().apply { moveTo(x, step.y) }
+        dispatch(step, gen, path, TAP_MS)
+    }
+
+    /** Cạnh phải của ô tab đang chọn (xanh dương) ở hàng [y]; -1 nếu không thấy. */
+    private fun selectedChipRight(bmp: Bitmap, y: Int): Int {
+        var right = -1
+        var hits = 0
+        for (yy in intArrayOf(y - 8, y, y + 8)) {
+            if (yy < 0 || yy >= bmp.height) continue
+            for (x in 0 until bmp.width) {
+                val c = bmp.getPixel(x, yy)
+                if (Color.red(c) < 60 && Color.green(c) in 110..200 && Color.blue(c) > 215) {
+                    hits++
+                    if (x > right) right = x
+                }
+            }
+        }
+        return if (hits >= 30) right else -1
+    }
+
+    /** Phát một cử chỉ rồi gọi [then] (dù xong hay bị huỷ). */
+    private fun dispatchThen(path: Path, durationMs: Long, then: () -> Unit) {
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            .build()
+        val ok = service.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) = then()
+            override fun onCancelled(gestureDescription: GestureDescription?) = then()
+        }, handler)
+        if (!ok) handler.post { then() }
     }
 
     private fun checkColor(step: Step.CheckColor, gen: Int) {
