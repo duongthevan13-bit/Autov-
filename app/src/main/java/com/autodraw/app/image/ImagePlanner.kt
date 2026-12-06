@@ -3,6 +3,8 @@ package com.autodraw.app.image
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import kotlin.math.roundToInt
 
 /**
@@ -20,6 +22,57 @@ object ImagePlanner {
     const val FIT_STRETCH = 2  // vẽ TOÀN BỘ ảnh, kéo giãn kín khung (có thể méo)
     val FIT_NAMES = arrayOf("Lấp đầy (cắt rìa)", "Toàn bộ ảnh (giữ tỉ lệ)", "Kéo giãn kín khung")
     val FIT_SHORT = arrayOf("Cắt", "Toàn bộ", "Giãn")
+
+    /**
+     * Thêm một "màu" cuối cùng để viết số [number] bằng bút ở góc trên trái của khung (dùng khi chia ảnh thành
+     * nhiều phần, để tự ghép thủ công đúng thứ tự). Màu chữ là đen hoặc trắng, chọn theo nền ở góc đó.
+     */
+    fun withNumber(plan: Plan, number: Int): Plan {
+        val gw = plan.gridW
+        val gh = plan.gridH
+        val textSize = (gh * 0.075f).coerceAtLeast(14f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.textSize = textSize
+            typeface = Typeface.DEFAULT_BOLD
+            color = Color.BLACK
+        }
+        val label = number.toString()
+        val margin = maxOf(2, (gw * 0.012f).toInt())
+        val bw = minOf(paint.measureText(label).toInt() + 2, gw - margin)
+        val bh = minOf((textSize * 1.3f).toInt(), gh - margin)
+        if (bw <= 0 || bh <= 0) return plan
+        val mask = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        Canvas(mask).drawText(label, 0f, textSize, paint)
+        val px = IntArray(bw * bh)
+        mask.getPixels(px, 0, bw, 0, 0, bw, bh)
+        val segs = ArrayList<Seg>()
+        for (y in 0 until bh) {
+            var x = 0
+            while (x < bw) {
+                if (Color.alpha(px[y * bw + x]) >= 128) {
+                    var e = x
+                    while (e + 1 < bw && Color.alpha(px[y * bw + e + 1]) >= 128) e++
+                    segs.add(Seg(margin + y, margin + x, margin + e))
+                    x = e + 1
+                } else x++
+            }
+        }
+        if (segs.isEmpty()) return plan
+        // Độ sáng trung bình của ảnh xem trước ở vùng góc để chọn đen / trắng cho dễ thấy.
+        val f = maxOf(1, plan.preview.width / gw)
+        var sum = 0f
+        var cnt = 0
+        for (y in margin until (margin + bh) step 2) for (x in margin until (margin + bw) step 2) {
+            val sx = (x * f).coerceIn(0, plan.preview.width - 1)
+            val sy = (y * f).coerceIn(0, plan.preview.height - 1)
+            val c = plan.preview.getPixel(sx, sy)
+            sum += 0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
+            cnt++
+        }
+        val dark = cnt > 0 && sum / cnt < 128f
+        val col = PlannedColor(if (dark) Color.WHITE else Color.BLACK, 0f, 0f, if (dark) 1f else 0f, segs)
+        return Plan(gw, gh, plan.colors + col, plan.preview)
+    }
 
     /** Chế độ MAX: số màu, độ rộng lưới khi Progressive = 0. */
     const val MAX_COLORS = 56
