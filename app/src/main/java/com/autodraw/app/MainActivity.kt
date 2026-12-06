@@ -24,6 +24,8 @@ import com.autodraw.app.config.Screen
 import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
 import com.autodraw.app.service.AutoDrawService
+import com.autodraw.app.service.BodyKind
+import com.autodraw.app.service.BodyPlanner
 import com.autodraw.app.service.DrawPlan
 import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.formatDuration
@@ -38,6 +40,9 @@ class MainActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var progLabel: TextView
     private lateinit var maxBtn: Button
+    private lateinit var kindNote: TextView
+    private var kindBtns: List<Button> = emptyList()
+    private var bodySession: BodyPlanner.Session? = null
     private var planVersion = 0
     private var session: PartPlanner.Session? = null
     private var partIdx = 0
@@ -165,6 +170,38 @@ class MainActivity : Activity() {
         settings.addView(text("Cố định: Khung toàn bộ ảnh · Nét thủ công", 12f, false, muted).apply {
             setPadding(0, px(2), 0, px(8))
         })
+        // Kiểu vẽ: ảnh thường hoặc vẽ nhân vật theo tab bộ phận (Áo / Quần / Đầu).
+        settings.addView(text("Kiểu vẽ", 14f, true).apply { setPadding(0, px(4), 0, px(6)) })
+        val kindRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = lp(0)
+        }
+        kindBtns = listOf("Ảnh thường", "👕 Áo", "👖 Quần", "🙂 Đầu").mapIndexed { i, t ->
+            Button(this).apply {
+                text = t
+                isAllCaps = false
+                textSize = 12f
+                stateListAnimator = null
+                minHeight = px(44)
+                minimumHeight = px(44)
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(px(4), 0, px(4), 0)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (i > 0) marginStart = px(6)
+                }
+                setOnClickListener {
+                    ImageStore.setBodyMode(this@MainActivity, i)
+                    styleKindBtns()
+                    refreshPreview()
+                }
+            }
+        }
+        kindBtns.forEach { kindRow.addView(it) }
+        settings.addView(kindRow)
+        kindNote = text("", 12f, false, muted).apply { setPadding(0, px(6), 0, px(6)) }
+                settings.addView(kindNote)
+        styleKindBtns()
         maxBtn = Button(this).apply {
             isAllCaps = false
             textSize = 15f
@@ -300,6 +337,7 @@ class MainActivity : Activity() {
                     if (my == planVersion) {
                         preview.setImageDrawable(null)
                         session = null
+                        bodySession = null
                         info.text = "Chưa chọn ảnh."
                     }
                 }
@@ -310,6 +348,32 @@ class MainActivity : Activity() {
                     val c = cal.canvas()
                     val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
                     val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height())
+                    val mode = ImageStore.bodyMode(ctx)
+                    if (mode != 0) {
+                        val kind = BodyKind.values()[mode - 1]
+                        val bs = BodyPlanner.Session(
+                            bmp, cal, w, h, px, kind, ImageStore.detail(ctx), rows,
+                            ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), ImageStore.maxQuality(ctx)
+                        )
+                        val (bplan, bsteps) = bs.stepsFor(0)
+                        val bms = DrawPlan.estimateMs(bsteps) * bs.count
+                        val bfinish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + bms))
+                        val bmsg = "⏱ Ước tính cả ${kind.label}: ${formatDuration(bms)} (vẽ ngay thì xong lúc $bfinish)\n" +
+                            "Hình: ảnh đã căn vào khung xương mẫu. Mỗi tab chỉ vẽ phần thuộc bộ phận đó."
+                        val line = "Tab 1/${bs.count}: ${kind.parts[0].name} · ${DrawPlan.drawStrokeCount(bsteps)} nét" +
+                            (if (bs.count > 1) " (bấm vào hình để xem tab khác)" else "") + "\n$bmsg"
+                        runOnUiThread {
+                            if (my == planVersion) {
+                                bodySession = bs
+                                session = null
+                                partIdx = 0
+                                partsMsg = bmsg
+                                preview.setImageBitmap(bplan.preview)
+                                info.text = line
+                            }
+                        }
+                        return@Thread
+                    }
                     val ss = PartPlanner.Session(
                         bmp, cal, w, h, px, ImageStore.detail(ctx), ImageStore.fit(ctx), rows,
                         ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), ImageStore.parts(ctx), ImageStore.maxQuality(ctx)
@@ -326,6 +390,7 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         if (my == planVersion) {
                             session = ss
+                            bodySession = null
                             partIdx = 0
                             partsMsg = msg
                             preview.setImageBitmap(plan.preview)
@@ -343,6 +408,11 @@ class MainActivity : Activity() {
 
     /** Bấm vào hình xem trước: gom màu và hiện phần kế tiếp (xử lý ở luồng nền, một phần mỗi lần). */
     private fun showNextPart() {
+        val bs = bodySession
+        if (bs != null) {
+            showNextTab(bs)
+            return
+        }
         val ss = session ?: return
         if (ss.count <= 1) return
         val my = planVersion
@@ -362,6 +432,46 @@ class MainActivity : Activity() {
                 runOnUiThread { info.text = "Lỗi xử lý phần ${idx + 1} (thiếu RAM)." }
             }
         }.start()
+    }
+
+    /** Chế độ Áo / Quần / Đầu: bấm vào hình để xem số nét của tab kế tiếp. */
+    private fun showNextTab(bs: BodyPlanner.Session) {
+        if (bs.count <= 1) return
+        val my = planVersion
+        partIdx = (partIdx + 1) % bs.count
+        val idx = partIdx
+        Thread {
+            try {
+                val (_, st) = bs.stepsFor(idx)
+                val line = "Tab ${idx + 1}/${bs.count}: ${bs.kind.parts[idx].name} · ${DrawPlan.drawStrokeCount(st)} nét " +
+                    "(bấm vào hình để xem tab khác)\n$partsMsg"
+                runOnUiThread { if (my == planVersion && idx == partIdx) info.text = line }
+            } catch (e: Throwable) {
+                runOnUiThread { info.text = "Lỗi xử lý tab ${idx + 1} (thiếu RAM)." }
+            }
+        }.start()
+    }
+
+    private fun styleKindBtns() {
+        val sel = ImageStore.bodyMode(this)
+        val d = resources.displayMetrics.density
+        kindBtns.forEachIndexed { i, b ->
+            val on = i == sel
+            b.background = GradientDrawable().apply {
+                setColor(if (on) teal else Color.WHITE)
+                cornerRadius = 12 * d
+                setStroke(d.toInt().coerceAtLeast(1), teal)
+            }
+            b.setTextColor(if (on) Color.WHITE else teal)
+        }
+        kindNote.text = if (sel == 0) {
+            "Vẽ ảnh bình thường trên khung HiPaint."
+        } else {
+            val kind = BodyKind.values()[sel - 1]
+            "${kind.label}: mở đúng màn hình ${kind.label.lowercase()} trong HiPaint, để tab đầu tiên đang chọn " +
+                "(${kind.parts.joinToString(" → ") { it.name }}), rồi bấm “Vẽ ảnh” trên bảng nổi. " +
+                "App tự cắt ảnh theo từng bộ phận và chuyển tab. Chế độ này không chia 16 mảnh."
+        }
     }
 
     private fun styleMaxBtn() {
