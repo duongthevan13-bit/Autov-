@@ -348,7 +348,7 @@ class OverlayController(
         }
     }
 
-    // ---------- hành động ----------
+        // ---------- hành động ----------
 
     private fun togglePause() {
         when (runner.state) {
@@ -495,7 +495,9 @@ class OverlayController(
                             toast("Lỗi xử lý phần ${index + 1} (thiếu RAM?): đã dừng. Tắt MAX hoặc giảm Progressive")
                             runner.stop()
                         }
-            }.start()
+                    }
+                }.start()
+            }
             runner.start(b.steps)
         }
     }
@@ -644,4 +646,4 @@ class OverlayController(
             wm.defaultDisplay.getRealMetrics(dm)
             dm.widthPixels to dm.heightPixels
         }
-        }
+}
