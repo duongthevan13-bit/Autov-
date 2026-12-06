@@ -35,7 +35,7 @@ object PartPlanner {
         val count: Int
         private val dark: Boolean
         private val aspect = canvas.width() / canvas.height()
-        private val state = FloatArray(3) // H, S, V đang đặt trong HiPaint, nối tiếp giữa các phần
+        private val state = FloatArray(4) // H, S, V đang đặt trong HiPaint và số thứ tự loại bút đang chọn (0 = bút thứ 1), nối tiếp giữa các phần
 
         init {
             val lay = ImagePlanner.layout(parts, bmp.width.toFloat() / bmp.height)
