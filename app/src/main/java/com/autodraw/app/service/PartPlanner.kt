@@ -56,7 +56,9 @@ object PartPlanner {
          * Phần không phải cuối kết thúc bằng [Step.Load] để runner xin phần kế tiếp khi tới lượt.
          */
         fun stepsFor(i: Int): Pair<ImagePlanner.Plan, List<Step>> {
-            val plan = planOnly(i)
+            val base = planOnly(i)
+            // Nhiều phần: đánh số 1, 2, 3… bằng bút ở góc để tự ghép thủ công đúng thứ tự.
+            val plan = if (count > 1) ImagePlanner.withNumber(base, i + 1) else base
             val steps = ArrayList<Step>()
             if (i > 0) steps.addAll(newFrameSteps(i))
             steps.add(Step.Part(i))
