@@ -39,7 +39,7 @@ class MainActivity : Activity() {
     private lateinit var progLabel: TextView
     private lateinit var maxBtn: Button
     private var planVersion = 0
-    private var lastPlans: List<ImagePlanner.Plan> = emptyList()
+    private var session: PartPlanner.Session? = null
     private var partIdx = 0
     private var partsMsg = ""
 
@@ -194,13 +194,7 @@ class MainActivity : Activity() {
         previewCard.addView(text("Xem trước", 16f, true))
         preview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setOnClickListener {
-                if (lastPlans.size > 1) {
-                    partIdx = (partIdx + 1) % lastPlans.size
-                    setImageBitmap(lastPlans[partIdx].preview)
-                    info.text = partCaption()
-                }
-            }
+            setOnClickListener { showNextPart() }
             adjustViewBounds = true
             background = shape(0xFFF3F6F5.toInt(), 12)
             setPadding(px(6), px(6), px(6), px(6))
@@ -286,7 +280,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (my == planVersion) {
                         preview.setImageDrawable(null)
-                        lastPlans = emptyList()
+                        session = null
                         info.text = "Chưa chọn ảnh."
                     }
                 }
@@ -297,31 +291,56 @@ class MainActivity : Activity() {
                     val c = cal.canvas()
                     val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
                     val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height())
-                    val parts = ImageStore.parts(ctx)
-                    val r = PartPlanner.build(bmp, cal, w, h, px, ImageStore.detail(ctx), ImageStore.fit(ctx), rows, ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), parts, ImageStore.maxQuality(ctx))
-                    val plan = r.plans[0]
-                    val steps = r.steps
-                    val ms = DrawPlan.estimateMs(steps)
+                    val ss = PartPlanner.Session(
+                        bmp, cal, w, h, px, ImageStore.detail(ctx), ImageStore.fit(ctx), rows,
+                        ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), ImageStore.parts(ctx), ImageStore.maxQuality(ctx)
+                    )
+                    // Chỉ xử lý phần 1 để ước tính (các phần còn lại tương tự); xem phần khác khi bấm vào hình.
+                    val (plan, steps) = ss.stepsFor(0)
+                    val n = ss.count
+                    val ms = DrawPlan.estimateMs(steps) * n + ss.frameOverheadMs()
                     val finish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + ms))
                     val rowPx = (px.height() / plan.gridH).toInt()
-                    val colors = r.plans.sumOf { it.colors.size }
-                    val msg = "${DrawPlan.drawStrokeCount(steps)} nét, $colors màu, lưới ${plan.gridW}×${plan.gridH}\n" +
-                        "⏱ Ước tính: ${formatDuration(ms)} (vẽ ngay thì xong lúc $finish)\n" +
+                    val msg = "~${DrawPlan.drawStrokeCount(steps)} nét/phần, ${plan.colors.size} màu, lưới ${plan.gridW}×${plan.gridH}\n" +
+                        "⏱ Ước tính cả ảnh: ${formatDuration(ms)} (vẽ ngay thì xong lúc $finish)\n" +
                         "Mỗi hàng cao ~$rowPx px. Vùng xám nhạt = giấy, không vẽ."
                     runOnUiThread {
                         if (my == planVersion) {
-                            lastPlans = r.plans
+                            session = ss
+                            partIdx = 0
                             partsMsg = msg
-                            partIdx = partIdx.coerceIn(0, r.plans.size - 1)
-                            preview.setImageBitmap(r.plans[partIdx].preview)
+                            preview.setImageBitmap(plan.preview)
                             info.text = partCaption()
                         }
                     }
                 } catch (e: Throwable) {
                     runOnUiThread {
-                        if (my == planVersion) info.text = "Lỗi xử lý ảnh (có thể thiếu RAM): giảm Progressive."
+                        if (my == planVersion) info.text = "Lỗi xử lý ảnh (thiếu RAM): tắt MAX hoặc giảm Progressive."
                     }
                 }
+            }
+        }.start()
+    }
+
+    /** Bấm vào hình xem trước: gom màu và hiện phần kế tiếp (xử lý ở luồng nền, một phần mỗi lần). */
+    private fun showNextPart() {
+        val ss = session ?: return
+        if (ss.count <= 1) return
+        val my = planVersion
+        partIdx = (partIdx + 1) % ss.count
+        val idx = partIdx
+        info.text = "Đang xử lý phần ${idx + 1}…"
+        Thread {
+            try {
+                val plan = ss.planOnly(idx)
+                runOnUiThread {
+                    if (my == planVersion && idx == partIdx) {
+                        preview.setImageBitmap(plan.preview)
+                        info.text = partCaption()
+                    }
+                }
+            } catch (e: Throwable) {
+                runOnUiThread { info.text = "Lỗi xử lý phần ${idx + 1} (thiếu RAM)." }
             }
         }.start()
     }
@@ -336,8 +355,10 @@ class MainActivity : Activity() {
         maxBtn.setTextColor(if (on) 0xFF3E2723.toInt() else Color.WHITE)
     }
 
-    private fun partCaption(): String =
-        if (lastPlans.size > 1) "Phần ${partIdx + 1}/${lastPlans.size} (bấm vào hình để xem phần khác)\n$partsMsg" else partsMsg
+    private fun partCaption(): String {
+        val n = session?.count ?: 1
+        return if (n > 1) "Phần ${partIdx + 1}/$n (bấm vào hình để xem phần khác)\n$partsMsg" else partsMsg
+    }
 
     /** Hiện giá trị Progressive đã chọn và số hàng thực tế sẽ dùng (bị chặn bởi canvas / bộ nhớ). */
     private fun updateProgLabel() {
