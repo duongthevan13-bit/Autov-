@@ -109,7 +109,10 @@ class OverlayController(
         runner.onStateChanged = { onRunnerState() }
         runner.onStepCompleted = { step ->
             if (step is Step.Stroke && step.seg != null) previewWin.mark(step.seg, step.rgb, step.rows)
-            if (step is Step.Part && previewWin.isShowing) runPlans.getOrNull(step.index)?.let { previewWin.setPlan(it) }
+            if (step is Step.Part) {
+                runPlans[step.index]?.let { if (previewWin.isShowing) previewWin.setPlan(it) }
+                runPlans.keys.filter { it < step.index }.forEach { runPlans.remove(it) } // bỏ phần đã xong cho nhẹ bộ nhớ
+            }
         }
         refreshState()
     }
@@ -118,6 +121,7 @@ class OverlayController(
         stopTicking()
         runner.onStateChanged = null
         runner.onStepCompleted = null
+        runner.partProvider = null
         runner.stop()
         stopEdit()
         previewWin.hide()
@@ -376,12 +380,15 @@ class OverlayController(
     }
 
     /** Kết quả xử lý ảnh: kế hoạch, danh sách bước vẽ và khung canvas (px). */
-    private class Built(val plans: List<ImagePlanner.Plan>, val steps: List<Step>, val canvasPx: RectF) {
-        val plan: ImagePlanner.Plan get() = plans[0]
-    }
+    private class Built(
+        val plan: ImagePlanner.Plan,
+        val steps: List<Step>,
+        val canvasPx: RectF,
+        val session: PartPlanner.Session
+    )
 
-    /** Các phần của lượt vẽ đang chạy (cửa sổ xem đổi theo phần). */
-    private var runPlans: List<ImagePlanner.Plan> = emptyList()
+    /** Kế hoạch của phần đang vẽ (cửa sổ xem đổi theo phần); phần đã xong được bỏ dần. */
+    private val runPlans = HashMap<Int, ImagePlanner.Plan>()
 
     /** Đọc ảnh đã chọn, xử lý ở luồng nền, rồi gọi [onDone] trên main thread. */
     private fun buildAsync(onDone: (Built) -> Unit) {
@@ -403,10 +410,9 @@ class OverlayController(
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height())
-                val r = PartPlanner.build(bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ)
-                val plan = r.plans
-                val steps = r.steps
-                ui.post { if (panel != null) onDone(Built(plan, steps, px)) }
+                val session = PartPlanner.Session(bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ)
+                val (plan, steps) = session.stepsFor(0)
+                ui.post { if (panel != null) onDone(Built(plan, steps, px, session)) }
             } catch (e: Throwable) {
                 ui.post { toast("Lỗi xử lý ảnh (có thể thiếu RAM): giảm Progressive / Độ chi tiết") }
             }
@@ -418,12 +424,29 @@ class OverlayController(
         toast("Đang xử lý ảnh…")
         buildAsync { b ->
             ghost.hide() // bóng chỉ để căn trước, tránh che nét đang vẽ
-            runPlans = b.plans
+            runPlans.clear()
+            runPlans[0] = b.plan
             if (previewWin.isShowing) previewWin.setPlan(b.plan)
             refreshViewLabels()
-            val minutes = (DrawPlan.estimateMs(b.steps) / 60000.0).let { Math.round(it).coerceAtLeast(1L) }
-            val partsNote = if (b.plans.size > 1) "${b.plans.size} phần, " else ""
-            toast("$partsNote${DrawPlan.drawStrokeCount(b.steps)} nét, khoảng $minutes phút")
+            val n = b.session.count
+            val totalMs = DrawPlan.estimateMs(b.steps) * n + b.session.frameOverheadMs()
+            val minutes = Math.round(totalMs / 60000.0).coerceAtLeast(1L)
+            val partsNote = if (n > 1) "$n phần, " else ""
+            toast("$partsNote${DrawPlan.drawStrokeCount(b.steps)} nét/phần, khoảng $minutes phút")
+            // Các phần sau được xử lý khi tới lượt, ở luồng nền.
+            runner.partProvider = { index, deliver ->
+                Thread {
+                    try {
+                        val (plan, steps) = b.session.stepsFor(index)
+                        ui.post { runPlans[index] = plan; deliver(steps) }
+                    } catch (e: Throwable) {
+                        ui.post {
+                            toast("Lỗi xử lý phần ${index + 1} (thiếu RAM?): đã dừng. Tắt MAX hoặc giảm Progressive")
+                            runner.stop()
+                        }
+                    }
+                }.start()
+            }
             runner.start(b.steps)
         }
     }
@@ -480,7 +503,7 @@ class OverlayController(
         val fr = floatArrayOf(0.1f, 0.3f, 0.6f, 1f)
         val max = ImageStore.brushMaxPx(service)
         val expect = fr.joinToString(", ") { (1 + it * (max - 1)).toInt().toString() }
-        toast("Nét dự kiến dày (px): $expect — đo thực tế rồi chỉnh Cỡ cọ tối đa trong app")
+                    toast("Nét dự kiến dày (px): $expect — đo thực tế rồi chỉnh Cỡ cọ tối đa trong app")
         runner.start(TestPlans.brushTest(cal, w, h, px, fr))
     }
 
@@ -507,7 +530,7 @@ class OverlayController(
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
-                                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
