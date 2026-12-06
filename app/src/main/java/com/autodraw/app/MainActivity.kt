@@ -25,6 +25,7 @@ import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
 import com.autodraw.app.service.AutoDrawService
 import com.autodraw.app.service.DrawPlan
+import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.formatDuration
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -36,7 +37,11 @@ class MainActivity : Activity() {
     private lateinit var preview: ImageView
     private lateinit var info: TextView
     private lateinit var progLabel: TextView
+    private lateinit var maxBtn: Button
     private var planVersion = 0
+    private var lastPlans: List<ImagePlanner.Plan> = emptyList()
+    private var partIdx = 0
+    private var partsMsg = ""
 
     private val teal = 0xFF00897B.toInt()
     private val ink = 0xFF263238.toInt()
@@ -106,7 +111,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(px(14), 0, 0, 0)
         }
-        titles.addView(text("AutoDraw", 26f, true))
+        titles.addView(text("VẼ TRANH AUTU", 24f, true))
         titles.addView(text("Vẽ ảnh tự động trong HiPaint", 13f, false, muted))
         header.addView(titles)
         column.addView(header)
@@ -123,7 +128,7 @@ class MainActivity : Activity() {
         column.addView(stepBtn("2", "Hiện bảng điều khiển nổi", true) {
             val overlay = AutoDrawService.instance?.overlay
             if (overlay == null) {
-                Toast.makeText(this, "Hãy bật dịch vụ trợ năng AutoDraw trước", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Hãy bật dịch vụ trợ năng VẼ TRANH AUTU trước", Toast.LENGTH_LONG).show()
             } else {
                 overlay.show()
                 moveTaskToBack(true)
@@ -140,9 +145,29 @@ class MainActivity : Activity() {
         // Thẻ cài đặt: chỉ còn Progressive (các mục khác đã cố định).
         val settings = card()
         settings.addView(text("Cài đặt vẽ", 16f, true))
-        settings.addView(text("Độ chi tiết: Mịn · Khung: Toàn bộ ảnh · Nét: Thủ công (cố định)", 12f, false, muted).apply {
+        settings.addView(text("Cố định: Khung toàn bộ ảnh · Nét thủ công", 12f, false, muted).apply {
             setPadding(0, px(2), 0, px(8))
         })
+        maxBtn = Button(this).apply {
+            isAllCaps = false
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            stateListAnimator = null
+            minHeight = px(46)
+            minimumHeight = px(46)
+            layoutParams = lp(8)
+            setOnClickListener {
+                ImageStore.setMaxQuality(this@MainActivity, !ImageStore.maxQuality(this@MainActivity))
+                styleMaxBtn()
+                refreshPreview()
+            }
+        }
+        settings.addView(maxBtn)
+        settings.addView(text("MAX gộp tất cả: 56 màu, so màu Lab, làm nét, lưới 720 ô ngang và chia ảnh thành 16 phần (mỗi phần vẽ đầy khung trên một khung hình riêng của HiPaint). Trước khi vẽ, để HiPaint có đúng 1 khung trống.", 12f, false, muted).apply {
+            setPadding(0, px(6), 0, px(10))
+        })
+        styleMaxBtn()
         progLabel = text("", 13f)
         settings.addView(progLabel)
         settings.addView(SeekBar(this).apply {
@@ -169,6 +194,13 @@ class MainActivity : Activity() {
         previewCard.addView(text("Xem trước", 16f, true))
         preview = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
+            setOnClickListener {
+                if (lastPlans.size > 1) {
+                    partIdx = (partIdx + 1) % lastPlans.size
+                    setImageBitmap(lastPlans[partIdx].preview)
+                    info.text = partCaption()
+                }
+            }
             adjustViewBounds = true
             background = shape(0xFFF3F6F5.toInt(), 12)
             setPadding(px(6), px(6), px(6), px(6))
@@ -190,14 +222,15 @@ class MainActivity : Activity() {
         // Hướng dẫn: bấm tiêu đề để mở / đóng.
         val guide = card()
         val guideBody = text(
-            "• Bật dịch vụ AutoDraw trong Cài đặt trợ năng.\n" +
-                "• Nếu Android chặn: Cài đặt → Ứng dụng → AutoDraw → ⋮ → \"Cho phép cài đặt bị hạn chế\", rồi bật lại.\n" +
+            "• Bật dịch vụ VẼ TRANH AUTU trong Cài đặt trợ năng.\n" +
+                "• Nếu Android chặn: Cài đặt → Ứng dụng → VẼ TRANH AUTU → ⋮ → \"Cho phép cài đặt bị hạn chế\", rồi bật lại.\n" +
                 "• Mở HiPaint, dùng bảng nổi. Bảng có 4 nhóm, bấm tên nhóm để mở:\n" +
                 "   🧪 Thử: Vẽ thử, Thử nút, Thử lớp, Thử cọ.\n" +
                 "   🎨 Vẽ: Vẽ ảnh, Tạm dừng, Dừng.\n" +
                 "   👁 Xem: Xem, Bóng, Khung (căn vùng canvas), Ẩn.\n" +
                 "   🎯 Căn: Công cụ, Màu, Lớp (kéo dấu + vào đúng nút).\n" +
                 "• Chọn ảnh ở đây, xem trước bản gom màu, rồi bấm \"Vẽ ảnh\" trong nhóm Vẽ.\n" +
+                "• Nút ⭐ MAX (ở đây hoặc trong nhóm Vẽ) gộp mọi thứ đẹp nhất: 56 màu, so màu Lab, làm nét, lưới mịn, chia 16 phần; mỗi phần vẽ đầy khung trên một khung hình mới của HiPaint (app tự bấm nút + ở thanh dưới cùng). Bắt đầu khi HiPaint chỉ có 1 khung trống. Rất lâu, nên cắm sạc.\n" +
                 "• \"Xem\" hiện cửa sổ nhỏ theo dõi tiến độ; \"Bóng\" phủ mờ ảnh lên khung canvas để kiểm tra vị trí.\n" +
                 "• Progressive: số hàng của lưới vẽ; càng cao càng nét nhưng càng lâu. 0 = tự động.\n" +
                 "• Ảnh nền đen (logo trắng trên nền đen) sẽ coi nền đen là giấy: chỉ vẽ phần sáng.\n" +
@@ -253,6 +286,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (my == planVersion) {
                         preview.setImageDrawable(null)
+                        lastPlans = emptyList()
                         info.text = "Chưa chọn ảnh."
                     }
                 }
@@ -263,18 +297,24 @@ class MainActivity : Activity() {
                     val c = cal.canvas()
                     val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
                     val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height())
-                    val plan = ImagePlanner.plan(bmp, px.width() / px.height(), ImageStore.detail(ctx), rows, ImageStore.fit(ctx))
-                    val steps = DrawPlan.toSteps(plan, cal, w, h, px, ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx))
+                    val parts = ImageStore.parts(ctx)
+                    val r = PartPlanner.build(bmp, cal, w, h, px, ImageStore.detail(ctx), ImageStore.fit(ctx), rows, ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), parts, ImageStore.maxQuality(ctx))
+                    val plan = r.plans[0]
+                    val steps = r.steps
                     val ms = DrawPlan.estimateMs(steps)
                     val finish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + ms))
                     val rowPx = (px.height() / plan.gridH).toInt()
-                    val msg = "${DrawPlan.drawStrokeCount(steps)} nét, ${plan.colors.size} màu, lưới ${plan.gridW}×${plan.gridH}\n" +
+                    val colors = r.plans.sumOf { it.colors.size }
+                    val msg = "${DrawPlan.drawStrokeCount(steps)} nét, $colors màu, lưới ${plan.gridW}×${plan.gridH}\n" +
                         "⏱ Ước tính: ${formatDuration(ms)} (vẽ ngay thì xong lúc $finish)\n" +
                         "Mỗi hàng cao ~$rowPx px. Vùng xám nhạt = giấy, không vẽ."
                     runOnUiThread {
                         if (my == planVersion) {
-                            preview.setImageBitmap(plan.preview)
-                            info.text = msg
+                            lastPlans = r.plans
+                            partsMsg = msg
+                            partIdx = partIdx.coerceIn(0, r.plans.size - 1)
+                            preview.setImageBitmap(r.plans[partIdx].preview)
+                            info.text = partCaption()
                         }
                     }
                 } catch (e: Throwable) {
@@ -285,6 +325,19 @@ class MainActivity : Activity() {
             }
         }.start()
     }
+
+    private fun styleMaxBtn() {
+        val on = ImageStore.maxQuality(this)
+        maxBtn.text = if (on) "⭐ MAX: ĐANG BẬT (bấm để tắt)" else "MAX: đang tắt (bấm để bật)"
+        maxBtn.background = GradientDrawable().apply {
+            setColor(if (on) 0xFFF9A825.toInt() else 0xFF78909C.toInt())
+            cornerRadius = 12 * resources.displayMetrics.density
+        }
+        maxBtn.setTextColor(if (on) 0xFF3E2723.toInt() else Color.WHITE)
+    }
+
+    private fun partCaption(): String =
+        if (lastPlans.size > 1) "Phần ${partIdx + 1}/${lastPlans.size} (bấm vào hình để xem phần khác)\n$partsMsg" else partsMsg
 
     /** Hiện giá trị Progressive đã chọn và số hàng thực tế sẽ dùng (bị chặn bởi canvas / bộ nhớ). */
     private fun updateProgLabel() {
