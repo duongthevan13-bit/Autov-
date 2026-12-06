@@ -2,6 +2,7 @@ package com.autodraw.app.overlay
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
@@ -22,6 +23,7 @@ import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Group
 import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
+import com.autodraw.app.image.TestImage
 import com.autodraw.app.service.DrawPlan
 import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.AutoDrawService
@@ -57,15 +59,11 @@ class OverlayController(
     private lateinit var groupBtns: Map<Group, Button>
     private lateinit var timeView: TextView
     private lateinit var collapseBtn: Button
-    private lateinit var viewBtn: Button
-    private lateinit var ghostBtn: Button
     private lateinit var maxBtn: Button
     private var tabBtns: List<Button> = emptyList()
     private var tabRow: View? = null
     private var subRows: List<View> = emptyList()
     private var openTab = 1 // nhóm đang mở: 0 Thử, 1 Vẽ, 2 Xem, 3 Căn (-1 = đóng hết)
-    private val previewWin = PreviewWindow(service, wm) { refreshViewLabels() }
-    private val ghost = GhostOverlay(service, wm)
     private var collapsed = false
 
     // đồng hồ chạy: dừng khi tạm dừng, chạy tiếp khi tiếp tục
@@ -107,13 +105,6 @@ class OverlayController(
         panel = v
         panelLp = lp
         runner.onStateChanged = { onRunnerState() }
-        runner.onStepCompleted = { step ->
-            if (step is Step.Stroke && step.seg != null) previewWin.mark(step.seg, step.rgb, step.rows)
-            if (step is Step.Part) {
-                runPlans[step.index]?.let { if (previewWin.isShowing) previewWin.setPlan(it) }
-                runPlans.keys.filter { it < step.index }.forEach { runPlans.remove(it) } // bỏ phần đã xong cho nhẹ bộ nhớ
-            }
-        }
         refreshState()
     }
 
@@ -124,8 +115,6 @@ class OverlayController(
         runner.partProvider = null
         runner.stop()
         stopEdit()
-        previewWin.hide()
-        ghost.hide()
         panel?.let {
             try { wm.removeView(it) } catch (_: IllegalArgumentException) { }
         }
@@ -182,7 +171,7 @@ class OverlayController(
         root.addView(timeView)
 
         pauseBtn = button("⏸ Tạm dừng") { togglePause() }
-        frameBtn = button("Khung") { toggleEdit(EditView.Mode.FRAME) }
+        frameBtn = button("🖼 Khung + bóng") { toggleFrame() }
         groupBtns = Group.values().associateWith { g ->
             button(g.short) { toggleEdit(EditView.Mode.POINTS, g) }
         }
@@ -195,14 +184,12 @@ class OverlayController(
         )
         maxBtn = button("") { toggleMax() }
         val runRow = row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { runner.stop() }, maxBtn)
-        viewBtn = button("👁 Xem") { togglePreview() }
-        ghostBtn = button("Bóng") { toggleGhost() }
-        val viewRow = row(viewBtn, ghostBtn, frameBtn, button("Ẩn") { hide() })
+        val viewRow = row(frameBtn, button("Ẩn") { hide() })
         val groupRow = row(*groupBtns.values.toTypedArray())
 
         // 4 nhóm: bấm tên nhóm để mở / đóng các nút của nhóm đó cho gọn.
         subRows = listOf(testRow, runRow, viewRow, groupRow)
-        val tabNames = listOf("🧪 Thử", "🎨 Vẽ", "👁 Xem", "🎯 Căn")
+        val tabNames = listOf("🧪 Thử", "🎨 Vẽ", "🖼 Khung", "🎯 Căn")
         tabBtns = tabNames.mapIndexed { i, t -> button(t) { selectTab(i) } }
         val tr = row(*tabBtns.toTypedArray())
         tabRow = tr
@@ -300,7 +287,6 @@ class OverlayController(
             }
         }
         lastState = runner.state
-        previewWin.setPassThrough(runner.state == GestureRunner.State.RUNNING)
         refreshState()
     }
 
@@ -349,7 +335,7 @@ class OverlayController(
 
     private fun refreshLabels() {
         if (panel == null) return
-        frameBtn.text = if (editMode == EditView.Mode.FRAME) "Lưu khung" else "Khung"
+        frameBtn.text = if (editMode == EditView.Mode.FRAME) "💾 Lưu khung" else "🖼 Khung + bóng"
         for ((g, b) in groupBtns) {
             b.text = if (editMode == EditView.Mode.POINTS && editGroup == g) "Lưu" else g.short
         }
@@ -365,12 +351,19 @@ class OverlayController(
         }
     }
 
+    /** Vẽ thử: vẽ hoa văn tròn có sẵn (ảnh nhúng) bằng đúng cách vẽ ảnh thật, chất lượng chuẩn, không chia phần. */
     private fun runDrawTest() {
         stopEdit()
-        val (w, h) = screenSize()
-        val c = cal.canvas()
-        val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
-        runner.start(TestPlans.drawTest(px))
+        val test = TestImage.mandala()
+        if (test == null) {
+            toast("Không đọc được ảnh vẽ thử")
+            return
+        }
+        toast("Đang xử lý ảnh vẽ thử…")
+        buildAsync(test) { b ->
+            runner.partProvider = null
+            runner.start(b.steps)
+        }
     }
 
     private fun runButtonTest() {
@@ -387,12 +380,9 @@ class OverlayController(
         val session: PartPlanner.Session
     )
 
-    /** Kế hoạch của phần đang vẽ (cửa sổ xem đổi theo phần); phần đã xong được bỏ dần. */
-    private val runPlans = HashMap<Int, ImagePlanner.Plan>()
-
     /** Đọc ảnh đã chọn, xử lý ở luồng nền, rồi gọi [onDone] trên main thread. */
-    private fun buildAsync(onDone: (Built) -> Unit) {
-        val bmp = ImageStore.load(service)
+    private fun buildAsync(testBmp: Bitmap? = null, onDone: (Built) -> Unit) {
+        val bmp = testBmp ?: ImageStore.load(service)
         if (bmp == null) {
             toast("Chưa chọn ảnh: mở app VẼ TRANH AUTU, bấm \"3. Chọn ảnh\"")
             return
@@ -405,8 +395,8 @@ class OverlayController(
         val progressive = ImageStore.progressive(service)
         val auto = ImageStore.strokeAuto(service)
         val brushMax = ImageStore.brushMaxPx(service)
-        val parts = ImageStore.parts(service)
-        val maxQ = ImageStore.maxQuality(service)
+        val parts = if (testBmp != null) 1 else ImageStore.parts(service)
+        val maxQ = if (testBmp != null) false else ImageStore.maxQuality(service)
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height())
@@ -423,10 +413,6 @@ class OverlayController(
         stopEdit()
         toast("Đang xử lý ảnh…")
         buildAsync { b ->
-            ghost.hide() // bóng chỉ để căn trước, tránh che nét đang vẽ
-            runPlans.clear()
-            runPlans[0] = b.plan
-            if (previewWin.isShowing) previewWin.setPlan(b.plan)
             refreshViewLabels()
             val n = b.session.count
             val totalMs = DrawPlan.estimateMs(b.steps) * n + b.session.frameOverheadMs()
@@ -437,8 +423,8 @@ class OverlayController(
             runner.partProvider = { index, deliver ->
                 Thread {
                     try {
-                        val (plan, steps) = b.session.stepsFor(index)
-                        ui.post { runPlans[index] = plan; deliver(steps) }
+                        val (_, steps) = b.session.stepsFor(index)
+                        ui.post { deliver(steps) }
                     } catch (e: Throwable) {
                         ui.post {
                             toast("Lỗi xử lý phần ${index + 1} (thiếu RAM?): đã dừng. Tắt MAX hoặc giảm Progressive")
@@ -451,32 +437,46 @@ class OverlayController(
         }
     }
 
-    // ---------- xem ngoài app ----------
+    // ---------- khung + bóng ----------
 
-    /** Bật/tắt cửa sổ xem nổi: thấy tranh và tiến độ ngay trong app vẽ, không cần quay lại app. */
-    private fun togglePreview() {
-        if (previewWin.isShowing) {
-            previewWin.hide()
-            refreshViewLabels()
-            return
-        }
-        buildAsync { b ->
-            previewWin.show(b.plan)
-            refreshViewLabels()
-        }
+    private var ghostVersion = 0
+
+    /** Một nút: bật chế độ kéo khung, có bóng ảnh nằm trong khung; bấm lại để lưu và đóng. */
+    private fun toggleFrame() {
+        toggleEdit(EditView.Mode.FRAME)
+        if (editMode == EditView.Mode.FRAME) refreshFrameGhost()
     }
 
-    /** Bật/tắt "bóng" ảnh phủ mờ đúng lên khung canvas để kiểm tra vị trí / phần ảnh sẽ được vẽ. */
-    private fun toggleGhost() {
-        if (ghost.isShowing) {
-            ghost.hide()
-            refreshViewLabels()
+    /** Dựng lại bóng theo khung hiện tại (nhanh, lưới thô; hình dáng và vị trí giống hệt lúc vẽ). */
+    private fun refreshFrameGhost() {
+        val ev = edit ?: return
+        if (editMode != EditView.Mode.FRAME) return
+        val bmp = ImageStore.load(service)
+        if (bmp == null) {
+            toast("Chưa chọn ảnh: chọn ảnh trong app thì bóng sẽ hiện trong khung")
             return
         }
-        buildAsync { b ->
-            ghost.show(b.plan, b.canvasPx)
-            refreshViewLabels()
-        }
+        val (w, h) = screenSize()
+        val c = cal.canvas()
+        val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
+        val parts = ImageStore.parts(service)
+        val detail = ImageStore.detail(service)
+        val fit = ImageStore.fit(service)
+        val my = ++ghostVersion
+        Thread {
+            try {
+                // Bóng luôn là TOÀN BỘ ảnh trong khung; nếu chia phần thì thêm đường chia và số 1…N.
+                val session = PartPlanner.Session(bmp, cal, w, h, px, detail, fit, 120, false, 0, 1, false)
+                val plan = session.planOnly(0)
+                val lay = ImagePlanner.layout(parts, bmp.width.toFloat() / bmp.height)
+                val n = lay.first * lay.second
+                val note = if (n > 1) "MAX: $n mảnh, mỗi mảnh vẽ đầy khung này trên một khung hình riêng và được đánh số 1–$n bằng bút ở góc" else ""
+                val aspect = bmp.width.toFloat() / bmp.height
+                ui.post { if (my == ghostVersion && edit === ev) ev.setGhost(plan.preview, note, lay.first, lay.second, aspect) }
+            } catch (e: Throwable) {
+                ui.post { toast("Không dựng được bóng (thiếu RAM?)") }
+            }
+        }.start()
     }
 
     /** Bật/tắt MAX: 56 màu, so màu Lab, làm nét, lưới mịn và chia 16 phần (mỗi phần một khung hình riêng của HiPaint). */
@@ -484,14 +484,12 @@ class OverlayController(
         val on = !ImageStore.maxQuality(service)
         ImageStore.setMaxQuality(service, on)
         refreshViewLabels()
-        toast(if (on) "MAX bật: chia 16 phần, mỗi phần một khung hình riêng. Hãy để HiPaint có đúng 1 khung trống trước khi vẽ" else "MAX tắt: vẽ một lần, chất lượng chuẩn")
+        toast(if (on) "MAX bật: chia 16 mảnh, mỗi mảnh một khung hình riêng, đánh số 1–16 bằng bút ở góc để tự ghép. Hãy để HiPaint có đúng 1 khung trống trước khi vẽ" else "MAX tắt: vẽ một lần, chất lượng chuẩn")
     }
 
     private fun refreshViewLabels() {
         if (panel == null) return
         maxBtn.text = if (ImageStore.maxQuality(service)) "⭐ MAX: Bật" else "⭐ MAX: Tắt"
-        viewBtn.text = if (previewWin.isShowing) "👁 Tắt xem" else "👁 Xem"
-        ghostBtn.text = if (ghost.isShowing) "Tắt bóng" else "Bóng"
     }
 
     /** Vẽ vài nét ở các cỡ cọ khác nhau để đo và đặt đúng "Cỡ cọ tối đa" (xem README). */
@@ -501,9 +499,9 @@ class OverlayController(
         val c = cal.canvas()
         val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
         val fr = floatArrayOf(0.1f, 0.3f, 0.6f, 1f)
-        val max = ImageStore.brushMaxPx(service)
+                val max = ImageStore.brushMaxPx(service)
         val expect = fr.joinToString(", ") { (1 + it * (max - 1)).toInt().toString() }
-                    toast("Nét dự kiến dày (px): $expect — đo thực tế rồi chỉnh Cỡ cọ tối đa trong app")
+        toast("Nét dự kiến dày (px): $expect — đo thực tế rồi chỉnh Cỡ cọ tối đa trong app")
         runner.start(TestPlans.brushTest(cal, w, h, px, fr))
     }
 
@@ -527,6 +525,7 @@ class OverlayController(
         if (ev == null) {
             val (w, h) = screenSize()
             ev = EditView(service, cal, w, h)
+            ev.onFrameReleased = { refreshFrameGhost() }
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -587,6 +586,4 @@ class OverlayController(
         } else {
             val dm = DisplayMetrics()
             wm.defaultDisplay.getRealMetrics(dm)
-            dm.widthPixels to dm.heightPixels
-        }
-}
+            dm.widthPixels to
