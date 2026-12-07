@@ -15,7 +15,7 @@ object ImageStore {
     private const val MAX_SIDE = 4096
 
     /** Giá trị tối đa của thanh Progressive (độ phân giải theo số hàng, kiểu 8640p). */
-    const val MAX_PROGRESSIVE = 50000
+    const val MAX_PROGRESSIVE = 1200
 
     fun save(ctx: Context, uri: Uri): Boolean = try {
         val cr = ctx.contentResolver
