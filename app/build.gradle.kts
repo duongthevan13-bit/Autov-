@@ -1,5 +1,25 @@
 plugins {
-    // Chỉ khai báo phiên bản plugin ở project gốc; module :app sẽ dùng lại các phiên bản này.
-    id("com.android.application") version "8.7.3" apply false
-    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.autodraw.app"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.autodraw.app"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 6
+        versionName = "0.5.0"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
 }
