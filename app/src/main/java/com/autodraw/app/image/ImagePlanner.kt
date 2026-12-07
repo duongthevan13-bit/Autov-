@@ -542,10 +542,16 @@ object ImagePlanner {
 
     const val MAX_ROWS = 1800
 
-    @Suppress("UNUSED_PARAMETER")
-    fun effectiveRows(progressive: Int, canvasHeightPx: Float): Int =
-        if (progressive <= 0) 0
-        else minOf(progressive, MAX_ROWS).coerceAtLeast(8)
+    /**
+     * Số hàng không được vượt quá số pixel thực có theo chiều cao canvas.
+     * Nếu không giới hạn, ví dụ chọn 1800 hàng trên canvas chỉ cao 900 px,
+     * mỗi hàng nhỏ hơn 1 px, tạo ra lượng nét rất lớn mà màn hình không thể hiển thị thêm chi tiết.
+     */
+    fun effectiveRows(progressive: Int, canvasHeightPx: Float): Int {
+        if (progressive <= 0) return 0
+        val canvasLimit = canvasHeightPx.toInt().coerceAtLeast(8)
+        return minOf(progressive, MAX_ROWS, canvasLimit).coerceAtLeast(8)
+    }
 
     fun isDarkBackground(src: Bitmap): Boolean =
         ImageFilters.hasDarkBorder(src)
