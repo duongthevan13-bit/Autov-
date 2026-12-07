@@ -39,7 +39,6 @@ class MainActivity : Activity() {
     private lateinit var preview: ImageView
     private lateinit var info: TextView
     private lateinit var progLabel: TextView
-    private lateinit var maxBtn: Button
     private lateinit var kindNote: TextView
     private var kindBtns: List<Button> = emptyList()
     private var bodySession: BodyPlanner.Session? = null
@@ -202,26 +201,6 @@ class MainActivity : Activity() {
         kindNote = text("", 12f, false, muted).apply { setPadding(0, px(6), 0, px(6)) }
                 settings.addView(kindNote)
         styleKindBtns()
-        maxBtn = Button(this).apply {
-            isAllCaps = false
-            textSize = 15f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            stateListAnimator = null
-            minHeight = px(46)
-            minimumHeight = px(46)
-            layoutParams = lp(8)
-            setOnClickListener {
-                ImageStore.setMaxQuality(this@MainActivity, !ImageStore.maxQuality(this@MainActivity))
-                styleMaxBtn()
-                refreshPreview()
-            }
-        }
-        settings.addView(maxBtn)
-        settings.addView(text("MAX gộp tất cả: 56 màu, so màu Lab, làm nét, lưới 720 ô ngang và chia ảnh thành 16 mảnh (mỗi mảnh vẽ đầy khung trên một khung hình riêng của HiPaint, có số 1–16 viết bằng bút ở góc để bạn tự ghép theo thứ tự trái → phải, trên → dưới). Trước khi vẽ, để HiPaint có đúng 1 khung trống.", 12f, false, muted).apply {
-            setPadding(0, px(6), 0, px(10))
-        })
-        styleMaxBtn()
         progLabel = text("", 13f)
         settings.addView(progLabel)
         settings.addView(SeekBar(this).apply {
@@ -274,11 +253,10 @@ class MainActivity : Activity() {
                 "• Nếu Android chặn: Cài đặt → Ứng dụng → VẼ TRANH AUTU → ⋮ → \"Cho phép cài đặt bị hạn chế\", rồi bật lại.\n" +
                 "• Mở HiPaint, dùng bảng nổi. Bảng có 4 nhóm, bấm tên nhóm để mở:\n" +
                 "   🧪 Thử: Vẽ thử (hoa văn nét đen, khoảng 20 giây), Thử nút, Thử lớp, Thử cọ.\n" +
-                "   🎨 Vẽ: Vẽ ảnh, Tạm dừng, Dừng. (Bật/tắt MAX ở màn hình chính.)\n" +
+                "   🎨 Vẽ: Vẽ ảnh, Tạm dừng, Dừng.\n" +
                 "   🖼 Khung: Khung + bóng (kéo khung, hình hiện ngay trong khung đúng như sẽ vẽ; kéo xong tự lưu), Ẩn.\n" +
                 "   🎯 Căn: Công cụ, Màu, Lớp (kéo dấu + vào đúng nút).\n" +
                 "• Chọn ảnh ở đây, xem trước bản gom màu, rồi bấm \"Vẽ ảnh\" trong nhóm Vẽ.\n" +
-                "• Nút ⭐ MAX (ở đây hoặc trong nhóm Vẽ) gộp mọi thứ đẹp nhất: 56 màu, so màu Lab, làm nét, lưới mịn, chia 16 mảnh; mỗi mảnh vẽ đầy khung trên một khung hình mới của HiPaint (app tự bấm nút + ở thanh dưới cùng) và có số 1–16 viết bằng bút ở góc để tự ghép. Bắt đầu khi HiPaint chỉ có 1 khung trống. Rất lâu, nên cắm sạc.\n" +
                 "• Progressive: số hàng của lưới vẽ; càng cao càng nét nhưng càng lâu. 0 = tự động.\n" +
                 "• Nền bỏ đi (không vẽ) = màu tím rất nhạt độ đậm 1–5%, ví dụ #FCF9FD. Muốn bỏ nền nào thì tô nền đó đúng màu này (hoặc dùng PNG nền trong suốt). Màu trắng sẽ được vẽ.\n" +
                 "• Viết liền: các đoạn cùng màu nằm cạnh nhau được vẽ bằng một nét liền; bút chỉ nhấc lên khi đổi màu hoặc hết đường nối.\n" +
@@ -308,8 +286,7 @@ class MainActivity : Activity() {
         })
         refreshPreview()
     }
-
-    @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQ_IMAGE || resultCode != RESULT_OK) return
@@ -399,7 +376,7 @@ class MainActivity : Activity() {
                     }
                 } catch (e: Throwable) {
                     runOnUiThread {
-                        if (my == planVersion) info.text = "Lỗi xử lý ảnh (thiếu RAM): tắt MAX hoặc giảm Progressive."
+                        if (my == planVersion) info.text = "Lỗi xử lý ảnh (thiếu RAM): giảm Progressive."
                     }
                 }
             }
@@ -474,16 +451,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun styleMaxBtn() {
-        val on = ImageStore.maxQuality(this)
-        maxBtn.text = if (on) "⭐ MAX: ĐANG BẬT (bấm để tắt)" else "MAX: đang tắt (bấm để bật)"
-        maxBtn.background = GradientDrawable().apply {
-            setColor(if (on) 0xFFF9A825.toInt() else 0xFF78909C.toInt())
-            cornerRadius = 12 * resources.displayMetrics.density
-        }
-        maxBtn.setTextColor(if (on) 0xFF3E2723.toInt() else Color.WHITE)
-    }
-
     private fun partCaption(): String {
         val n = session?.count ?: 1
         return if (n > 1) "Phần ${partIdx + 1}/$n (bấm vào hình để xem phần khác)\n$partsMsg" else partsMsg
@@ -498,7 +465,7 @@ class MainActivity : Activity() {
             val (_, h) = Screen.realSize(this)
             val c = Calibration(this).canvas()
             val eff = ImagePlanner.effectiveRows(lim, (c.bottom - c.top) * h)
-            "Progressive: ${lim}p → vẽ thực tế $eff hàng" + (if (eff < lim) " (đã chặn ở mức tối đa của canvas/máy)" else "")
+            "Progressive: ${lim}p → vẽ $eff hàng" + (if (eff < lim) " (tối đa ${ImagePlanner.MAX_ROWS} hàng để khỏi tràn RAM)" else "")
         }
     }
 
