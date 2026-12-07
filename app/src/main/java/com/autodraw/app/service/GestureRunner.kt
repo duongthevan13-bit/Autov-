@@ -79,8 +79,14 @@ class GestureRunner(private val service: AccessibilityService) {
     private val handler = Handler(Looper.getMainLooper())
     private val queue = ArrayDeque<Step>()
     private var inFlight = false
+    /** Lượt chạy sở hữu cử chỉ đang bay; callback cũ không được phép mở khoá lượt mới. */
+    private var inFlightGeneration = -1
     private var generation = 0
     private var retries = 0
+
+    /** Lỗi gần nhất nếu Android liên tục từ chối một cử chỉ. */
+    var lastError: String? = null
+        private set
 
     /** Tổng thời gian ước tính của lượt chạy hiện tại (ms). */
     var totalMs = 0L
@@ -116,9 +122,13 @@ class GestureRunner(private val service: AccessibilityService) {
 
     fun start(steps: List<Step>) {
         generation++
+        // Huỷ trạng thái chờ của lượt cũ. Callback cũ sẽ bị loại bởi generation.
+        inFlight = false
+        inFlightGeneration = -1
         queue.clear()
         queue.addAll(steps)
         retries = 0
+        lastError = null
         colorChecks = 0
         colorMismatch = 0
         colorDiffSum = 0
@@ -148,6 +158,9 @@ class GestureRunner(private val service: AccessibilityService) {
         queue.clear()
         queuedMs = 0L
         curCost = 0L
+        inFlight = false
+        inFlightGeneration = -1
+        retries = 0
         finished = false
         setState(State.IDLE)
     }
@@ -171,6 +184,7 @@ class GestureRunner(private val service: AccessibilityService) {
         curStartedAt = SystemClock.elapsedRealtime()
         inFlight = true
         val gen = generation
+        inFlightGeneration = gen
         when (step) {
             is Step.Wait -> handler.postDelayed({ onStepDone(gen, step, true) }, step.ms)
             is Step.CheckColor -> handler.postDelayed({ checkColor(step, gen) }, 400L)
@@ -323,20 +337,31 @@ class GestureRunner(private val service: AccessibilityService) {
     }
 
     private fun onStepDone(gen: Int, step: Step, success: Boolean) {
+        // Callback đến muộn từ lượt cũ tuyệt đối không được đụng vào trạng thái lượt mới.
+        if (gen != generation || inFlightGeneration != gen) return
+
         inFlight = false
+        inFlightGeneration = -1
         curCost = 0L
-        if (gen == generation) {
-            if (success) {
-                retries = 0
-                onStepCompleted?.invoke(step)
-            } else if (retries < MAX_RETRIES) {
-                retries++
-                queue.addFirst(step)
-                queuedMs += stepCostMs(step)
-            } else {
-                retries = 0 // bỏ qua bước lỗi, chạy tiếp
-            }
+
+        if (success) {
+            retries = 0
+            onStepCompleted?.invoke(step)
+        } else if (retries < MAX_RETRIES) {
+            retries++
+            queue.addFirst(step)
+            queuedMs += stepCostMs(step)
+        } else {
+            // Không báo hoàn thành giả khi một nét không thể gửi tới Android.
+            lastError = "Android đã từ chối nét vẽ sau ${MAX_RETRIES + 1} lần thử. Hãy kiểm tra quyền Trợ năng và thử lại."
+            queue.clear()
+            queuedMs = 0L
+            curCost = 0L
+            finished = false
+            setState(State.IDLE)
+            return
         }
+
         if (state == State.RUNNING) handler.postDelayed({ next() }, GAP_MS)
     }
 
