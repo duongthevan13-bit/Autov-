@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -21,6 +22,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Group
+import com.autodraw.app.config.Target
 import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
 import com.autodraw.app.service.BodyKind
@@ -65,6 +67,13 @@ class OverlayController(
     private var subRows: List<View> = emptyList()
     private var openTab = 1 // nhóm đang mở: 0 Thử, 1 Vẽ, 2 Xem, 3 Căn (-1 = đóng hết)
     private var collapsed = false
+
+    /** Thanh Dừng / Tạm dừng nhỏ hiện ở góc an toàn khi đang vẽ (bảng chính tạm không nhận chạm). */
+    private var stopBar: View? = null
+    /** Sau khi dừng / xong, vài trăm ms đầu bỏ qua mọi nút bắt đầu vẽ (cử chỉ đang bay có thể lạc vào nút). */
+    private var lockUntil = 0L
+    /** Đang xử lý ảnh ở luồng nền: không cho bấm "Vẽ ảnh" lần nữa. */
+    private var building = false
 
     // đồng hồ chạy: dừng khi tạm dừng, chạy tiếp khi tiếp tục
     private val ui = Handler(Looper.getMainLooper())
@@ -114,6 +123,7 @@ class OverlayController(
         runner.onStepCompleted = null
         runner.partProvider = null
         runner.stop()
+        hideStopBar()
         stopEdit()
         panel?.let {
             try { wm.removeView(it) } catch (_: IllegalArgumentException) { }
@@ -182,7 +192,7 @@ class OverlayController(
             button("Thử lớp") { runLayerTest() },
             button("Thử cọ") { runBrushTest() }
         )
-        val runRow = row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { runner.stop() })
+        val runRow = row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { stopRun() })
         val viewRow = row(frameBtn, button("Ẩn") { hide() })
         val groupRow = row(*groupBtns.values.toTypedArray())
 
@@ -268,12 +278,14 @@ class OverlayController(
                 }
                 markAt = now
                 startTicking()
+                setRunningUi(true)
             }
             GestureRunner.State.PAUSED -> {
                 if (lastState == GestureRunner.State.RUNNING) elapsedMs += now - markAt
                 markAt = now
                 frozenRemaining = currentRemaining(elapsedMs)
                 stopTicking()
+                setRunningUi(false)
             }
             GestureRunner.State.IDLE -> {
                 if (lastState == GestureRunner.State.RUNNING) elapsedMs += now - markAt
@@ -283,6 +295,8 @@ class OverlayController(
                     toast("Kiểm màu: ${runner.colorMismatch}/${runner.colorChecks} màu lệch (lệch TB $avg/765)")
                 }
                 stopTicking()
+                lockUntil = now + 1500L
+                setRunningUi(false)
             }
         }
         lastState = runner.state
@@ -313,7 +327,8 @@ class OverlayController(
         collapsed = !collapsed
         applyCollapsed()
     }
-        private fun selectTab(i: Int) {
+
+    private fun selectTab(i: Int) {
         stopEdit() // lưu phần đang căn trước khi đổi nhóm
         openTab = if (openTab == i) -1 else i
         applyCollapsed()
@@ -341,6 +356,93 @@ class OverlayController(
 
         // ---------- hành động ----------
 
+    /**
+     * Đang vẽ: bảng chính không nhận chạm (cử chỉ của app đi xuyên qua, không bấm nhầm vào "Vẽ ảnh" / "Dừng" của bảng),
+     * và hiện một thanh Dừng nhỏ ở góc không có nút HiPaint nào. Dừng / tạm dừng thì trả lại như cũ.
+     */
+    private fun setRunningUi(running: Boolean) {
+        val p = panel
+        val lp = panelLp
+        if (p != null && lp != null) {
+            val want = if (running) lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            else lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            if (want != lp.flags) {
+                lp.flags = want
+                try { wm.updateViewLayout(p, lp) } catch (_: IllegalArgumentException) { }
+            }
+        }
+        if (running) showStopBar() else hideStopBar()
+    }
+        private fun showStopBar() {
+        if (stopBar != null) return
+        val bar = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(0xE6212121.toInt(), 14)
+            setPadding(dpi(4), dpi(4), dpi(4), dpi(4))
+            addView(button("⏸") { runner.pause() })
+            addView(button("⏹ Dừng") { stopRun() })
+        }
+        val (w, h) = screenSize()
+        val (x, y) = safeBarPos(w, h, dpi(150), dpi(52))
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x
+            this.y = y
+        }
+        try {
+            wm.addView(bar, lp)
+            stopBar = bar
+        } catch (_: Exception) { }
+    }
+
+    private fun hideStopBar() {
+        stopBar?.let { try { wm.removeView(it) } catch (_: IllegalArgumentException) { } }
+        stopBar = null
+    }
+
+    /** Góc màn hình xa mọi nút / điểm HiPaint đã căn và xa canvas nhất để đặt thanh Dừng (cử chỉ không bao giờ chạm tới). */
+    private fun safeBarPos(w: Int, h: Int, bw: Int, bh: Int): Pair<Int, Int> {
+        val pts = Target.values().map { val q = cal.point(it); PointF(q.x * w, q.y * h) }
+        val c = cal.canvas()
+        val canvas = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
+        val pad = dpi(40).toFloat()
+        val m = dpi(6)
+        val cands = listOf(
+            (w - bw - m) to m, m to m,
+            (w - bw - m) to (h - bh - m), m to (h - bh - m)
+        )
+        for ((x, y) in cands) {
+            val r = RectF(x - pad, y - pad, x + bw + pad, y + bh + pad)
+            if (RectF.intersects(r, canvas)) continue
+            if (pts.any { r.contains(it.x, it.y) }) continue
+            return x to y
+        }
+        return (w - bw - m) to m
+    }
+
+    /** Dừng hẳn: xoá hàng đợi và khoá các nút bắt đầu trong 1,5 giây để cử chỉ đang bay không khởi động lại. */
+    private fun stopRun() {
+        runner.stop()
+        lockUntil = SystemClock.elapsedRealtime() + 1500L
+    }
+
+    /** true nếu chưa được phép bắt đầu lượt vẽ mới (đang vẽ, đang xử lý ảnh, hoặc vừa dừng). */
+    private fun busy(): Boolean {
+        if (runner.state != GestureRunner.State.IDLE) {
+            toast("Đang vẽ: bấm Dừng trước")
+            return true
+        }
+        return building || SystemClock.elapsedRealtime() < lockUntil
+    }
+
     private fun togglePause() {
         when (runner.state) {
             GestureRunner.State.RUNNING -> runner.pause()
@@ -351,6 +453,7 @@ class OverlayController(
 
     /** Vẽ thử: hoa văn tròn nét đen vẽ bằng các nét liền, khoảng 20 giây. */
     private fun runDrawTest() {
+        if (busy()) return
         stopEdit()
         val (w, h) = screenSize()
         val c = cal.canvas()
@@ -362,6 +465,7 @@ class OverlayController(
     }
 
     private fun runButtonTest() {
+        if (busy()) return
         stopEdit()
         val (w, h) = screenSize()
         runner.start(TestPlans.buttonTest(cal, w, h))
@@ -392,14 +496,15 @@ class OverlayController(
         val brushMax = ImageStore.brushMaxPx(service)
         val parts = if (testBmp != null) 1 else ImageStore.parts(service)
         val maxQ = if (testBmp != null) false else ImageStore.maxQuality(service)
+        building = true
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height())
                 val session = PartPlanner.Session(bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ)
                 val (plan, steps) = session.stepsFor(0)
-                ui.post { if (panel != null) onDone(Built(plan, steps, px, session)) }
+                ui.post { building = false; if (panel != null) onDone(Built(plan, steps, px, session)) }
             } catch (e: Throwable) {
-                ui.post { toast("Lỗi xử lý ảnh (có thể thiếu RAM): giảm Progressive / Độ chi tiết") }
+                ui.post { building = false; toast("Lỗi xử lý ảnh (có thể thiếu RAM): giảm Progressive / Độ chi tiết") }
             }
         }.start()
     }
@@ -421,12 +526,14 @@ class OverlayController(
         val auto = ImageStore.strokeAuto(service)
         val brushMax = ImageStore.brushMaxPx(service)
         val maxQ = ImageStore.maxQuality(service)
+        building = true
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height())
                 val session = BodyPlanner.Session(bmp, cal, w, h, px, kind, detail, rows, auto, brushMax, maxQ)
                 val (_, steps) = session.stepsFor(0)
                 ui.post {
+                    building = false
                     if (panel == null) return@post
                     val minutes = Math.round(DrawPlan.estimateMs(steps) * session.count / 60000.0).coerceAtLeast(1L)
                     toast("${kind.label}: ${session.count} tab, khoảng $minutes phút")
@@ -446,12 +553,13 @@ class OverlayController(
                     runner.start(steps)
                 }
             } catch (e: Throwable) {
-                ui.post { toast("Lỗi phân tích ảnh (thiếu RAM?): giảm Progressive") }
+                ui.post { building = false; toast("Lỗi phân tích ảnh (thiếu RAM?): giảm Progressive") }
             }
         }.start()
     }
 
     private fun runImage() {
+        if (busy()) return
         stopEdit()
         if (ImageStore.bodyMode(service) != 0) {
             runBody()
@@ -531,6 +639,7 @@ class OverlayController(
 
     /** Vẽ vài nét ở các cỡ cọ khác nhau để đo và đặt đúng "Cỡ cọ tối đa" (xem README). */
     private fun runBrushTest() {
+        if (busy()) return
         stopEdit()
         val (w, h) = screenSize()
         val c = cal.canvas()
@@ -543,6 +652,7 @@ class OverlayController(
     }
 
     private fun runLayerTest() {
+        if (busy()) return
         stopEdit()
         val (w, h) = screenSize()
         runner.start(TestPlans.layerTest(cal, w, h))
