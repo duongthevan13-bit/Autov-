@@ -53,7 +53,7 @@ object ImageStore {
                 )
             }
             val out: Bitmap = bmp
-            File(ctx.filesDir, FILE).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            File(ctx.filesDir, FILE).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 100, it) }
             true
         }
     } catch (e: Exception) {
@@ -102,6 +102,6 @@ object ImageStore {
     /** Đã bỏ nút MAX: không còn chia ảnh thành nhiều mảnh. */
     fun parts(ctx: Context): Int = 1
 
-    /** Đã bỏ nút MAX: chất lượng cao (56 màu, so màu Lab, làm nét, lưới 720 ô ngang) luôn bật. */
+    /** Đã bỏ nút MAX: chất lượng cao (128 màu, so màu Lab, làm nét, lưới 1200 ô ngang) luôn bật. */
     fun maxQuality(ctx: Context): Boolean = true
 }
