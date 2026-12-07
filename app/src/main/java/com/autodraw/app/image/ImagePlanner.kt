@@ -218,8 +218,7 @@ object ImagePlanner {
     class Plan(val gridW: Int, val gridH: Int, val colors: List<PlannedColor>, val preview: Bitmap) {
         val strokeCount: Int get() = colors.sumOf { it.segs.size }
     }
-
-    /** [rows] > 0: lưới có đúng ngần ấy hàng (Progressive); 0: dùng độ rộng lưới theo [detail]. [fit]: xem FIT_*. */
+        /** [rows] > 0: lưới có đúng ngần ấy hàng (Progressive); 0: dùng độ rộng lưới theo [detail]. [fit]: xem FIT_*. */
     fun plan(src: Bitmap, canvasAspect: Float, detail: Int, rows: Int = 0, fit: Int = FIT_WHOLE, forceDark: Boolean? = null, maxQuality: Boolean = false): Plan {
         val d = detail.coerceIn(0, 2)
         val gw: Int
@@ -455,15 +454,16 @@ object ImagePlanner {
         return Plan(gw, gh, planned, preview)
     }
 
-    /** Trần tuyệt đối của số hàng; giới hạn thật là chiều cao canvas tính bằng px (mảnh hơn 1 px thì không vẽ được). */
-    const val MAX_ROWS = 50000
+    /** Trần số hàng chỉ để khỏi tràn RAM (đã bỏ giới hạn theo chiều cao canvas: hàng mảnh hơn 1 px vẫn được vẽ). */
+    const val MAX_ROWS = 1200
 
     /**
-     * Đổi giá trị Progressive (0..8640) thành số hàng dùng thật: 0 = tự động (trả 0), còn lại bị chặn
-     * bởi [MAX_ROWS] và chiều cao canvas tính bằng px.
+     * Đổi giá trị Progressive thành số hàng dùng thật: 0 = tự động (trả 0), còn lại chỉ bị chặn bởi [MAX_ROWS].
+     * Tham số chiều cao canvas giữ lại cho tương thích nhưng không còn dùng để chặn.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun effectiveRows(progressive: Int, canvasHeightPx: Float): Int =
-        if (progressive <= 0) 0 else minOf(progressive, MAX_ROWS, canvasHeightPx.toInt()).coerceAtLeast(8)
+        if (progressive <= 0) 0 else minOf(progressive, MAX_ROWS).coerceAtLeast(8)
 
     /** Viền ảnh gần như đen (logo trắng trên nền đen): coi nền đen là giấy (không vẽ), còn màu sáng thì vẽ. */
     fun isDarkBackground(src: Bitmap): Boolean = hasDarkBorder(src)
