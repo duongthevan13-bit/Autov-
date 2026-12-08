@@ -369,7 +369,7 @@ class OverlayController(
             if (want != lp.flags) {
                 lp.flags = want
                 try { wm.updateViewLayout(p, lp) } catch (_: IllegalArgumentException) { }
-                            }
+                                            }
         }
         if (running) showStopBar() else hideStopBar()
     }
@@ -460,7 +460,7 @@ class OverlayController(
         val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
         val steps = TestPlans.drawTest(px)
         runner.partProvider = null
-        toast("Vẽ thử: nét đen, khoảng ${DrawPlan.estimateMs(steps) / 1000} giây")
+        toast("Vẽ thử: nét đen, khoảng ${DrawPlan.estimateMs(steps, DrawPlan.strokeTimeScale(service)) / 1000} giây")
         runner.start(steps)
     }
 
@@ -537,7 +537,7 @@ class OverlayController(
                 ui.post {
                     building = false
                     if (panel == null) return@post
-                    val minutes = Math.round(DrawPlan.estimateMs(steps) * session.count / 60000.0).coerceAtLeast(1L)
+                    val minutes = Math.round(DrawPlan.estimateMs(steps, DrawPlan.strokeTimeScale(service)) * session.count / 60000.0).coerceAtLeast(1L)
                     toast("${kind.label}: ${session.count} tab, khoảng $minutes phút")
                     runner.partProvider = { index, deliver ->
                         Thread {
@@ -571,7 +571,7 @@ class OverlayController(
         buildAsync { b ->
             refreshViewLabels()
             val n = b.session.count
-            val totalMs = DrawPlan.estimateMs(b.steps) * n + b.session.frameOverheadMs()
+            val totalMs = DrawPlan.estimateMs(b.steps, DrawPlan.strokeTimeScale(service)) * n + b.session.frameOverheadMs()
             val minutes = Math.round(totalMs / 60000.0).coerceAtLeast(1L)
             val partsNote = if (n > 1) "$n phần, " else ""
             toast("$partsNote${DrawPlan.drawStrokeCount(b.steps)} nét/phần, khoảng $minutes phút")
