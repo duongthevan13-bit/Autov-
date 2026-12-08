@@ -268,7 +268,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onStartTrackingTouch(sb: SeekBar) = Unit
-                override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
+                                override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
             })
         })
         column.addView(settings)
@@ -426,4 +426,114 @@ class MainActivity : Activity() {
                             preview.setImageBitmap(plan.preview)
                             info.text = partCaption()
                         }
-                   
+                    }
+                } catch (e: Throwable) {
+                    runOnUiThread {
+                        if (my == planVersion) info.text = "Lỗi xử lý ảnh (thiếu RAM): giảm Progressive."
+                    }
+                }
+            }
+        }.start()
+    }
+
+    /** Bấm vào hình xem trước: gom màu và hiện phần kế tiếp (xử lý ở luồng nền, một phần mỗi lần). */
+    private fun showNextPart() {
+        val bs = bodySession
+        if (bs != null) {
+            showNextTab(bs)
+            return
+        }
+        val ss = session ?: return
+        if (ss.count <= 1) return
+        val my = planVersion
+        partIdx = (partIdx + 1) % ss.count
+        val idx = partIdx
+        info.text = "Đang xử lý phần ${idx + 1}…"
+        Thread {
+            try {
+                val plan = ss.planOnly(idx)
+                runOnUiThread {
+                    if (my == planVersion && idx == partIdx) {
+                        preview.setImageBitmap(plan.preview)
+                        info.text = partCaption()
+                    }
+                }
+            } catch (e: Throwable) {
+                runOnUiThread { info.text = "Lỗi xử lý phần ${idx + 1} (thiếu RAM)." }
+            }
+        }.start()
+    }
+
+    /** Chế độ Áo / Quần / Đầu: bấm vào hình để xem số nét của tab kế tiếp. */
+    private fun showNextTab(bs: BodyPlanner.Session) {
+        if (bs.count <= 1) return
+        val my = planVersion
+        partIdx = (partIdx + 1) % bs.count
+        val idx = partIdx
+        Thread {
+            try {
+                val (_, st) = bs.stepsFor(idx)
+                val line = "Tab ${idx + 1}/${bs.count}: ${bs.kind.parts[idx].name} · ${DrawPlan.drawStrokeCount(st)} nét " +
+                    "(bấm vào hình để xem tab khác)\n$partsMsg"
+                runOnUiThread { if (my == planVersion && idx == partIdx) info.text = line }
+            } catch (e: Throwable) {
+                runOnUiThread { info.text = "Lỗi xử lý tab ${idx + 1} (thiếu RAM)." }
+            }
+        }.start()
+    }
+
+    private fun styleKindBtns() {
+        val sel = ImageStore.bodyMode(this)
+        val d = resources.displayMetrics.density
+        kindBtns.forEachIndexed { i, b ->
+            val on = i == sel
+            b.background = GradientDrawable().apply {
+                setColor(if (on) teal else Color.WHITE)
+                cornerRadius = 12 * d
+                setStroke(d.toInt().coerceAtLeast(1), teal)
+            }
+            b.setTextColor(if (on) Color.WHITE else teal)
+        }
+        kindNote.text = if (sel == 0) {
+            "Vẽ ảnh bình thường trên khung HiPaint."
+        } else {
+            val kind = BodyKind.values()[sel - 1]
+            "${kind.label}: mở đúng màn hình ${kind.label.lowercase()} trong HiPaint, để tab đầu tiên đang chọn " +
+                "(${kind.parts.joinToString(" → ") { it.name }}), rồi bấm “Vẽ ảnh” trên bảng nổi. " +
+                "App tự cắt ảnh theo từng bộ phận và chuyển tab. Chế độ này không chia 16 mảnh."
+        }
+    }
+
+    private fun partCaption(): String {
+        val n = session?.count ?: 1
+        return if (n > 1) "Phần ${partIdx + 1}/$n (bấm vào hình để xem phần khác)\n$partsMsg" else partsMsg
+    }
+
+    /** Hiện giá trị Progressive đã chọn và số hàng thực tế sẽ dùng (bị chặn bởi canvas / bộ nhớ). */
+    private fun updateProgLabel() {
+        val lim = ImageStore.progressive(this)
+        progLabel.text = if (lim == 0) {
+            "Progressive: 0 (tự động)"
+        } else {
+            val (_, h) = Screen.realSize(this)
+            val c = Calibration(this).canvas()
+            val eff = ImagePlanner.effectiveRows(lim, (c.bottom - c.top) * h)
+            "Progressive: ${lim}p → vẽ $eff hàng" + (if (eff < lim) " (tối đa ${ImagePlanner.MAX_ROWS} hàng để khỏi tràn RAM)" else "")
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val on = AutoDrawService.instance != null
+        status.text = if (on) "✅ Dịch vụ trợ năng: ĐANG BẬT" else "⚠️ Dịch vụ trợ năng: CHƯA BẬT"
+        status.setTextColor(if (on) 0xFF1B5E20.toInt() else 0xFFE65100.toInt())
+        status.background = GradientDrawable().apply {
+            setColor(if (on) 0xFFE0F2F1.toInt() else 0xFFFFF3E0.toInt())
+            cornerRadius = 12 * resources.displayMetrics.density
+        }
+    }
+
+    private companion object {
+        const val REQ_IMAGE = 1001
+    }
+}
