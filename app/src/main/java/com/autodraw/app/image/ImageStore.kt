@@ -14,8 +14,10 @@ object ImageStore {
     private const val FILE = "picked.jpg"
     private const val MAX_SIDE = 4096
 
-    /** Giá trị tối đa của thanh Progressive (độ phân giải theo số hàng, kiểu 8640p). */
-    const val MAX_PROGRESSIVE = 1200
+    /** Progressive tối đa ở chế độ thường và MAX. */
+    const val NORMAL_MAX_PROGRESSIVE = 1200
+    const val MAX_QUALITY_PROGRESSIVE = 2500
+    const val MAX_RAM_FOR_2500_MB = 200 * 1024
 
     fun save(ctx: Context, uri: Uri): Boolean = try {
         val cr = ctx.contentResolver
@@ -85,11 +87,16 @@ object ImageStore {
         prefs(ctx).edit().putInt("brush_max_px", px.coerceIn(BRUSH_MAX_MIN, BRUSH_MAX_LIMIT)).apply()
     }
 
-    /** Progressive: số hàng ngang của lưới vẽ (độ phân giải dọc), 0 = tự động theo Độ chi tiết. */
-    fun progressive(ctx: Context): Int = prefs(ctx).getInt("progressive", 0).coerceIn(0, MAX_PROGRESSIVE)
+    /** Mức tối đa của thanh Progressive: MAX mở thanh tới 2500p. */
+    fun maxProgressive(ctx: Context): Int =
+        if (maxQuality(ctx)) MAX_QUALITY_PROGRESSIVE else NORMAL_MAX_PROGRESSIVE
+
+    /** Progressive: số hàng của lưới vẽ; 0 = tự động theo Độ chi tiết. */
+    fun progressive(ctx: Context): Int =
+        prefs(ctx).getInt("progressive", 0).coerceIn(0, maxProgressive(ctx))
 
     fun setProgressive(ctx: Context, n: Int) {
-        prefs(ctx).edit().putInt("progressive", n.coerceIn(0, MAX_PROGRESSIVE)).apply()
+        prefs(ctx).edit().putInt("progressive", n.coerceIn(0, MAX_QUALITY_PROGRESSIVE)).apply()
     }
 
     /** 0 = ảnh thường; 1 = Áo; 2 = Quần; 3 = Đầu (vẽ lần lượt trên các tab bộ phận của HiPaint). */
@@ -99,45 +106,45 @@ object ImageStore {
         prefs(ctx).edit().putInt("body_mode", m.coerceIn(0, 3)).apply()
     }
 
-    /** Đã bỏ nút MAX: không còn chia ảnh thành nhiều mảnh. */
-    fun parts(ctx: Context): Int = 1
-
-    /** MAX tắt mặc định để giữ tốc độ và cách xử lý cơ bản của bản cũ. */
+    /** Chế độ MAX: mặc định tắt để giữ tốc độ và cách xử lý thông thường. */
     fun maxQuality(ctx: Context): Boolean = prefs(ctx).getBoolean("max_quality", false)
 
     fun setMaxQuality(ctx: Context, enabled: Boolean) {
         prefs(ctx).edit().putBoolean("max_quality", enabled).apply()
     }
 
-    /** Ngân sách xử lý MAX; luôn giới hạn theo heap tối đa thực tế của thiết bị. */
+    /**
+     * Các mức RAM cho MAX. Giới hạn ở khoảng 25% heap tối đa của ứng dụng để chừa bộ nhớ
+     * cho Android, ảnh nguồn, giao diện và các thành phần khác.
+     */
+    fun availableRamChoices(ctx: Context): List<Int> {
+        // Đây là heap tối đa mà tiến trình ứng dụng được phép dùng, không phải RAM ảo.
+        // Chừa 45% heap cho ảnh nguồn, bitmap tạm, giao diện và hệ điều hành.
+        val heapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
+        val safeMax = (heapMb * 0.55).toLong().coerceAtLeast(16L)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val steps = listOf(
+            16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768,
+            1024, 1536, 2048, 4096, 8192, 16384, 32768, 65536,
+            131072, 204800, 262144
+        )
+        val choices = steps.filter { it <= safeMax }
+        return choices.ifEmpty { listOf(safeMax) }
+    }
+
+    /** Mức RAM MAX đang chọn; tự điều chỉnh nếu thiết bị/heap thay đổi. */
     fun maxRamMb(ctx: Context): Int {
-        val heapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt()
-        val safeMax = (heapMb * 0.55f).toInt().coerceAtLeast(128)
-        val saved = prefs(ctx).getInt("max_ram_mb", 512)
-        return saved.coerceIn(128, safeMax)
+        val choices = availableRamChoices(ctx)
+        val saved = prefs(ctx).getInt("max_ram_mb", choices.last())
+        return choices.lastOrNull { it <= saved } ?: choices.first()
     }
 
     fun setMaxRamMb(ctx: Context, mb: Int) {
-        val heapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt()
-        val safeMax = (heapMb * 0.55f).toInt().coerceAtLeast(128)
-        prefs(ctx).edit().putInt("max_ram_mb", mb.coerceIn(128, safeMax)).apply()
+        val choices = availableRamChoices(ctx)
+        val safe = choices.lastOrNull { it <= mb } ?: choices.first()
+        prefs(ctx).edit().putInt("max_ram_mb", safe).apply()
     }
 
-    fun availableRamChoices(ctx: Context): List<Int> {
-        val heapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt()
-        val cap = (heapMb * 0.55f).toInt().coerceAtLeast(128)
-        return listOf(128, 192, 256, 384, 512, 768, 1024, 1536, 2048)
-            .filter { it <= cap }.ifEmpty { listOf(cap) }
-    }
-
-    /** Trần số hàng khi MAX dùng lưới chỉ định thủ công; giảm đỉnh bộ nhớ trên máy yếu. */
-    fun maxRowsForMax(ctx: Context): Int = when {
-        maxRamMb(ctx) < 256 -> 360
-        maxRamMb(ctx) < 384 -> 480
-        maxRamMb(ctx) < 512 -> 600
-        maxRamMb(ctx) < 768 -> 760
-        maxRamMb(ctx) < 1024 -> 900
-        maxRamMb(ctx) < 1536 -> 1050
-        else -> 1200
-    }
+    /** MAX đã bỏ cơ chế chia ảnh thành nhiều mảnh; luôn xử lý toàn ảnh. */
+    fun parts(ctx: Context): Int = 1
 }
