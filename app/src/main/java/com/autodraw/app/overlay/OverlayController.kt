@@ -369,9 +369,9 @@ class OverlayController(
             if (want != lp.flags) {
                 lp.flags = want
                 try { wm.updateViewLayout(p, lp) } catch (_: IllegalArgumentException) { }
-            }
+                            }
         }
-                if (running) showStopBar() else hideStopBar()
+        if (running) showStopBar() else hideStopBar()
     }
         private fun showStopBar() {
         if (stopBar != null) return
@@ -500,10 +500,8 @@ class OverlayController(
         building = true
         Thread {
             try {
-                val rows = ImagePlanner.effectiveRows(progressive, px.height())
-                val session = PartPlanner.Session(
-                    bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ, maxRamMb
-                )
+                val rows = ImagePlanner.effectiveRows(progressive, px.height(), maxQ, maxRamMb)
+                val session = PartPlanner.Session(bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ, maxRamMb)
                 val (plan, steps) = session.stepsFor(0)
                 ui.post { building = false; if (panel != null) onDone(Built(plan, steps, px, session)) }
             } catch (e: Throwable) {
@@ -533,10 +531,8 @@ class OverlayController(
         building = true
         Thread {
             try {
-                val rows = ImagePlanner.effectiveRows(progressive, px.height())
-                val session = BodyPlanner.Session(
-                    bmp, cal, w, h, px, kind, detail, rows, auto, brushMax, maxQ, maxRamMb
-                )
+                val rows = ImagePlanner.effectiveRows(progressive, px.height(), maxQ, maxRamMb)
+                val session = BodyPlanner.Session(bmp, cal, w, h, px, kind, detail, rows, auto, brushMax, maxQ, maxRamMb)
                 val (_, steps) = session.stepsFor(0)
                 ui.post {
                     building = false
