@@ -28,7 +28,8 @@ object PartPlanner {
         private val auto: Boolean,
         private val brushMax: Int,
         parts: Int,
-        private val maxQuality: Boolean
+        private val maxQuality: Boolean,
+        private val maxRamMb: Int = 512
     ) {
         val cols: Int
         val rows: Int
@@ -48,7 +49,7 @@ object PartPlanner {
         /** Chỉ gom màu phần [i] (để xem trước), không dựng bước vẽ. */
         fun planOnly(i: Int): ImagePlanner.Plan {
             val tile = ImagePlanner.crop(bmp, cols, rows, i)
-            return ImagePlanner.plan(tile, aspect, detail, gridRows, fit, dark, maxQuality)
+            return ImagePlanner.plan(tile, aspect, detail, gridRows, fit, dark, maxQuality, maxRamMb)
         }
 
         /**
