@@ -92,7 +92,8 @@ object BodyPlanner {
         gridRows: Int,
         private val auto: Boolean,
         private val brushMax: Int,
-        maxQuality: Boolean
+        maxQuality: Boolean,
+        maxRamMb: Int = 512
     ) {
         val count: Int = kind.parts.size
         private val state = FloatArray(4) // H, S, V đang đặt trong HiPaint và số thứ tự loại bút, nối tiếp giữa các tab
@@ -101,7 +102,16 @@ object BodyPlanner {
         init {
             val aspect = canvas.width() / canvas.height()
             val (composed, dark) = compose(bmp, kind.box, aspect)
-            plan = ImagePlanner.plan(composed, aspect, detail, gridRows, ImagePlanner.FIT_WHOLE, dark, maxQuality)
+            plan = ImagePlanner.plan(
+                composed,
+                aspect,
+                detail,
+                gridRows,
+                ImagePlanner.FIT_WHOLE,
+                dark,
+                maxQuality,
+                maxRamMb
+            )
             composed.recycle()
         }
 
