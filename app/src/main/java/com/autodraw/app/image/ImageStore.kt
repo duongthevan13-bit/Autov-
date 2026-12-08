@@ -1,294 +1,150 @@
 package com.autodraw.app.image
 
+import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
-import kotlin.math.abs
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
+import java.io.File
+import kotlin.math.max
 
-/**
- * Biến ảnh thành kế hoạch vẽ: cắt giữa theo tỉ lệ canvas, thu về lưới thô, gom màu (k-means),
- * làm mịn nhãn, rồi tạo các nét ngang theo từng hàng cho từng màu (sáng → tối).
- */
-object ImagePlanner {
-    val GRID_W = intArrayOf(160, 256, 384)
-    val COLOR_COUNT = intArrayOf(24, 40, 64)
-    val DETAIL_NAMES = arrayOf("Thô", "Vừa", "Mịn")
+/** Lưu ảnh đã chọn (đã xoay đúng chiều, thu nhỏ) và cài đặt độ chi tiết. */
+object ImageStore {
+    private const val FILE = "picked.jpg"
+    private const val MAX_SIDE = 4096
 
-    /** Cách đặt ảnh vào khung canvas. */
-    const val FIT_FILL = 0
-    const val FIT_WHOLE = 1
-    const val FIT_STRETCH = 2
-    val FIT_NAMES = arrayOf("Lấp đầy (cắt rìa)", "Toàn bộ ảnh (giữ tỉ lệ)", "Kéo giãn kín khung")
-    val FIT_SHORT = arrayOf("Cắt", "Toàn bộ", "Giãn")
+    /** Progressive tối đa ở chế độ thường và MAX. */
+    const val NORMAL_MAX_PROGRESSIVE = 1200
+    const val MAX_QUALITY_PROGRESSIVE = 2500
+    const val MAX_RAM_FOR_2500_MB = 200 * 1024
+
+    fun save(ctx: Context, uri: Uri): Boolean = try {
+        val cr = ctx.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / sample > MAX_SIDE * 2) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        var bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        if (bmp == null) {
+            false
+        } else {
+            val orientation = runCatching {
+                cr.openInputStream(uri)?.use {
+                    ExifInterface(it).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
+                    )
+                }
+            }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+            val rot = when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (rot != 0f) {
+                val m = Matrix().apply { postRotate(rot) }
+                bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            }
+            val scale = MAX_SIDE.toFloat() / max(bmp.width, bmp.height)
+            if (scale < 1f) {
+                bmp = Bitmap.createScaledBitmap(
+                    bmp, (bmp.width * scale).toInt().coerceAtLeast(1),
+                    (bmp.height * scale).toInt().coerceAtLeast(1), true
+                )
+            }
+            val out: Bitmap = bmp
+            File(ctx.filesDir, FILE).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 100, it) }
+            true
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    fun load(ctx: Context): Bitmap? {
+        val f = File(ctx.filesDir, FILE)
+        return if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+    }
+
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("draw_settings", Context.MODE_PRIVATE)
+
+    /** Cố định: Mịn. */
+    fun detail(ctx: Context): Int = 2
+
+    /** Cố định: vẽ toàn bộ ảnh, giữ tỉ lệ. */
+    fun fit(ctx: Context): Int = ImagePlanner.FIT_WHOLE
+
+    /** Cố định: nét thủ công. */
+    fun strokeAuto(ctx: Context): Boolean = false
+
+    /** Cỡ cọ (px) khi kéo thanh cỡ cọ về đầu phải; dùng để quy đổi cỡ cọ cần thiết ra vị trí thanh trượt. */
+    const val BRUSH_MAX_MIN = 20
+    const val BRUSH_MAX_LIMIT = 2000
+    fun brushMaxPx(ctx: Context): Int = prefs(ctx).getInt("brush_max_px", 100).coerceIn(BRUSH_MAX_MIN, BRUSH_MAX_LIMIT)
+
+    fun setBrushMaxPx(ctx: Context, px: Int) {
+        prefs(ctx).edit().putInt("brush_max_px", px.coerceIn(BRUSH_MAX_MIN, BRUSH_MAX_LIMIT)).apply()
+    }
+
+    /** Mức tối đa của thanh Progressive: MAX mở thanh tới 2500p. */
+    fun maxProgressive(ctx: Context): Int =
+        if (maxQuality(ctx)) MAX_QUALITY_PROGRESSIVE else NORMAL_MAX_PROGRESSIVE
+
+    /** Progressive: số hàng của lưới vẽ; 0 = tự động theo Độ chi tiết. */
+    fun progressive(ctx: Context): Int =
+        prefs(ctx).getInt("progressive", 0).coerceIn(0, maxProgressive(ctx))
+
+    fun setProgressive(ctx: Context, n: Int) {
+        prefs(ctx).edit().putInt("progressive", n.coerceIn(0, MAX_QUALITY_PROGRESSIVE)).apply()
+    }
+
+    /** 0 = ảnh thường; 1 = Áo; 2 = Quần; 3 = Đầu (vẽ lần lượt trên các tab bộ phận của HiPaint). */
+    fun bodyMode(ctx: Context): Int = prefs(ctx).getInt("body_mode", 0).coerceIn(0, 3)
+
+    fun setBodyMode(ctx: Context, m: Int) {
+        prefs(ctx).edit().putInt("body_mode", m.coerceIn(0, 3)).apply()
+    }
+
+    /** Chế độ MAX: mặc định tắt để giữ tốc độ và cách xử lý thông thường. */
+    fun maxQuality(ctx: Context): Boolean = prefs(ctx).getBoolean("max_quality", false)
+
+    fun setMaxQuality(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean("max_quality", enabled).apply()
+    }
 
     /**
-     * Thêm số thứ tự vào góc ảnh khi chia thành nhiều phần.
+     * Các mức RAM cho MAX. Giới hạn ở khoảng 25% heap tối đa của ứng dụng để chừa bộ nhớ
+     * cho Android, ảnh nguồn, giao diện và các thành phần khác.
      */
-    fun withNumber(plan: Plan, number: Int): Plan {
-        val gw = plan.gridW
-        val gh = plan.gridH
-        val textSize = (gh * 0.075f).coerceAtLeast(14f)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.textSize = textSize
-            typeface = Typeface.DEFAULT_BOLD
-            color = Color.BLACK
-        }
-        val label = number.toString()
-        val margin = maxOf(2, (gw * 0.012f).toInt())
-        val bw = minOf(paint.measureText(label).toInt() + 2, gw - margin)
-        val bh = minOf((textSize * 1.3f).toInt(), gh - margin)
-        if (bw <= 0 || bh <= 0) return plan
-
-        val mask = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-        Canvas(mask).drawText(label, 0f, textSize, paint)
-        val px = IntArray(bw * bh)
-        mask.getPixels(px, 0, bw, 0, 0, bw, bh)
-        val segs = ArrayList<Seg>()
-
-        for (y in 0 until bh) {
-            var x = 0
-            while (x < bw) {
-                if (Color.alpha(px[y * bw + x]) >= 128) {
-                    var e = x
-                    while (e + 1 < bw && Color.alpha(px[y * bw + e + 1]) >= 128) e++
-                    segs.add(Seg(margin + y, margin + x, margin + e))
-                    x = e + 1
-                } else x++
-            }
-        }
-
-        if (segs.isEmpty()) return plan
-
-        val f = maxOf(1, plan.preview.width / gw)
-        var sum = 0f
-        var cnt = 0
-
-        for (y in margin until (margin + bh) step 2) {
-            for (x in margin until (margin + bw) step 2) {
-                val sx = (x * f).coerceIn(0, plan.preview.width - 1)
-                val sy = (y * f).coerceIn(0, plan.preview.height - 1)
-                val c = plan.preview.getPixel(sx, sy)
-                sum += 0.299f * Color.red(c) +
-                    0.587f * Color.green(c) +
-                    0.114f * Color.blue(c)
-                cnt++
-            }
-        }
-
-        val dark = cnt > 0 && sum / cnt < 128f
-        val col = PlannedColor(
-            if (dark) Color.WHITE else Color.BLACK,
-            0f,
-            0f,
-            if (dark) 1f else 0f,
-            segs
+    fun availableRamChoices(ctx: Context): List<Int> {
+        // Đây là heap tối đa mà tiến trình ứng dụng được phép dùng, không phải RAM ảo.
+        // Chừa 45% heap cho ảnh nguồn, bitmap tạm, giao diện và hệ điều hành.
+        val heapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
+        val safeMax = (heapMb * 0.55).toLong().coerceAtLeast(16L)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val steps = listOf(
+            16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768,
+            1024, 1536, 2048, 4096, 8192, 16384, 32768, 65536,
+            131072, 204800, 262144
         )
-
-        return Plan(gw, gh, plan.colors + col, plan.preview)
+        val choices = steps.filter { it <= safeMax }
+        return choices.ifEmpty { listOf(safeMax) }
     }
 
-    /** Màu nền giấy. */
-    val PAPER_PURPLE: Int = Color.rgb(252, 249, 253)
-    const val PAPER_HEX = "#FCF9FD"
-
-    fun isPaperPurple(h: Float, s: Float, v: Float): Boolean =
-        s in 0.003f..0.065f && v >= 0.88f && h in 240f..330f
-
-    const val MAX_COLORS = 128
-    const val MAX_GRID_W = 1200
-
-    val PART_CHOICES = intArrayOf(1, 2, 4, 6, 9, 12, 16)
-
-    fun layout(parts: Int, imageAspect: Float): Pair<Int, Int> {
-        val (a, b) = when (parts) {
-            2 -> 2 to 1
-            4 -> 2 to 2
-            6 -> 3 to 2
-            9 -> 3 to 3
-            12 -> 4 to 3
-            16 -> 4 to 4
-            else -> 1 to 1
-        }
-        return if (imageAspect >= 1f) a to b else b to a
+    /** Mức RAM MAX đang chọn; tự điều chỉnh nếu thiết bị/heap thay đổi. */
+    fun maxRamMb(ctx: Context): Int {
+        val choices = availableRamChoices(ctx)
+        val saved = prefs(ctx).getInt("max_ram_mb", choices.last())
+        return choices.lastOrNull { it <= saved } ?: choices.first()
     }
 
-    fun crop(src: Bitmap, cols: Int, rows: Int, index: Int): Bitmap {
-        if (cols * rows <= 1) return src
-        val cx = index % cols
-        val cy = index / cols
-        val x0 = src.width * cx / cols
-        val x1 = src.width * (cx + 1) / cols
-        val y0 = src.height * cy / rows
-        val y1 = src.height * (cy + 1) / rows
-
-        return Bitmap.createBitmap(
-            src,
-            x0,
-            y0,
-            (x1 - x0).coerceAtLeast(1),
-            (y1 - y0).coerceAtLeast(1)
-        )
+    fun setMaxRamMb(ctx: Context, mb: Int) {
+        val choices = availableRamChoices(ctx)
+        val safe = choices.lastOrNull { it <= mb } ?: choices.first()
+        prefs(ctx).edit().putInt("max_ram_mb", safe).apply()
     }
 
-    class Seg(val row: Int, val x0: Int, val x1: Int)
-
-    class PlannedColor(
-        val rgb: Int,
-        val h: Float,
-        val s: Float,
-        val v: Float,
-        val segs: List<Seg>
-    )
-
-    class Plan(
-        val gridW: Int,
-        val gridH: Int,
-        val colors: List<PlannedColor>,
-        val preview: Bitmap
-    ) {
-        val strokeCount: Int
-            get() = colors.sumOf { it.segs.size }
-    }
-
-    fun plan(
-        src: Bitmap,
-        canvasAspect: Float,
-        detail: Int,
-        rows: Int = 0,
-        fit: Int = FIT_WHOLE,
-        forceDark: Boolean? = null,
-        maxQuality: Boolean = false,
-        maxRamMb: Int = 64
-    ): Plan {
-        val d = detail.coerceIn(0, 2)
-        var targetGw: Int
-        var targetGh: Int
-
-        if (rows > 0) {
-            val rowLimit = if (maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB) ULTRA_MAX_ROWS else MAX_ROWS
-            targetGh = rows.coerceIn(8, rowLimit)
-            targetGw = (targetGh * canvasAspect).roundToInt().coerceIn(8, 50000)
-        } else {
-            targetGw = if (maxQuality) MAX_GRID_W else GRID_W[d]
-            targetGh = (targetGw / canvasAspect).roundToInt().coerceIn(8, 50000)
-        }
-
-        // Giới hạn tổng số ô theo ngân sách RAM người dùng chọn ở MAX.
-        // Ước tính bảo thủ 192 byte/ô, gồm mảng màu, nhãn, bộ lọc, lấy mẫu và bitmap tạm.
-        if (maxQuality) {
-            val budgetBytes = maxRamMb.coerceAtLeast(16).toLong() * 1024L * 1024L
-            val maxCells = (budgetBytes / 192L).coerceAtLeast(64L)
-            val wantedCells = targetGw.toLong() * targetGh.toLong()
-            if (wantedCells > maxCells) {
-                val scale = sqrt(maxCells.toDouble() / wantedCells.toDouble())
-                targetGw = (targetGw * scale).roundToInt().coerceAtLeast(8)
-                targetGh = (targetGh * scale).roundToInt().coerceAtLeast(8)
-                while (targetGw.toLong() * targetGh.toLong() > maxCells) {
-                    if (targetGw >= targetGh && targetGw > 8) targetGw-- else if (targetGh > 8) targetGh-- else break
-                }
-            }
-        }
-
-        val gw = targetGw
-        val gh = targetGh
-        val k = if (maxQuality) MAX_COLORS else COLOR_COUNT[d]
-        // Giữ nguyên chuỗi lọc hiện có ở cả hai chế độ; MAX tăng độ phân giải và số màu.
-        val hq = true
-        val darkPaper = forceDark ?: ImageFilters.hasDarkBorder(src)
-        val grid = ImageFilters.fitScale(src, gw, gh, fit, darkPaper)
-        val n = gw * gh
-
-        val pix = IntArray(n)
-        grid.getPixels(pix, 0, gw, 0, 0, gw, gh)
-
-        val r = FloatArray(n)
-        val g = FloatArray(n)
-        val b = FloatArray(n)
-        val lum = FloatArray(n)
-
-        for (i in 0 until n) {
-            val a = Color.alpha(pix[i]) / 255f
-            r[i] = Color.red(pix[i]) * a + 255f * (1f - a)
-            g[i] = Color.green(pix[i]) * a + 255f * (1f - a)
-            b[i] = Color.blue(pix[i]) * a + 255f * (1f - a)
-            lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
-        }
-
-        if (hq) {
-            val ss = if (n <= 700_000) 3 else 2
-            val big = ImageFilters.fitScale(src, gw * ss, gh * ss, fit, darkPaper)
-            val bw = gw * ss
-            val bp = IntArray(bw * gh * ss)
-            big.getPixels(bp, 0, bw, 0, 0, bw, gh * ss)
-            val inv = 1f / (ss * ss)
-
-            for (y in 0 until gh) {
-                for (x in 0 until gw) {
-                    var sr = 0f
-                    var sg = 0f
-                    var sb = 0f
-                    var dl = Float.MAX_VALUE
-                    var dr = 0f
-                    var dg = 0f
-                    var db = 0f
-
-                    for (dy in 0 until ss) {
-                        for (dx in 0 until ss) {
-                            val c = bp[(ss * y + dy) * bw + ss * x + dx]
-                            val rr = Color.red(c).toFloat()
-                            val gg = Color.green(c).toFloat()
-                            val bb = Color.blue(c).toFloat()
-
-                            sr += rr
-                            sg += gg
-                            sb += bb
-
-                            val l = 0.299f * rr + 0.587f * gg + 0.114f * bb
-                            if (l < dl) {
-                                dl = l
-                                dr = rr
-                                dg = gg
-                                db = bb
-                            }
-                        }
-                    }
-
-                    val ar = sr * inv
-                    val ag = sg * inv
-                    val ab = sb * inv
-                    val al = 0.299f * ar + 0.587f * ag + 0.114f * ab
-                    val t = if (dl < al - 40f) 0.35f else 0f
-                    val i = y * gw + x
-
-                    r[i] = ar + (dr - ar) * t
-                    g[i] = ag + (dg - ag) * t
-                    b[i] = ab + (db - ab) * t
-                    lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
-                }
-            }
-        }
-
-        if (hq) {
-            ImageFilters.bilateral(r, g, b, gw, gh, if (n <= 700_000) 3 else 2)
-            for (i in 0 until n) {
-                lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
-            }
-        }
-
-        val paperPx = BooleanArray(n)
-
-        if (!darkPaper) {
-            val hv = FloatArray(3)
-            for (i in 0 until n) {
-                Color.RGBToHSV(
-                    r[i].roundToInt().coerceIn(0, 255),
-                    g[i].roundToInt().coerceIn(0, 255),
-                    b[i].roundToInt().coerceIn(0, 255),
-                    hv
-                )
-                if (isPaperPurple(hv[0], hv[1], hv[2])) {
-                    paperPx[i] = true
+    /** MAX đã bỏ cơ chế chia ảnh thành nhiều mảnh; luôn xử lý toàn ảnh. */
+    fun parts(ctx: Context): Int = 1
+}
