@@ -12,13 +12,14 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
-import android.widget.ArrayAdapter
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -166,52 +167,12 @@ class MainActivity : Activity() {
             ).apply { setPadding(px(12), 0, 0, 0) })
         })
 
-        // Thẻ cài đặt.
+        // Thẻ cài đặt: chỉ còn Progressive (các mục khác đã cố định).
         val settings = card()
         settings.addView(text("Cài đặt vẽ", 16f, true))
         settings.addView(text("Cố định: Khung toàn bộ ảnh · Nét thủ công", 12f, false, muted).apply {
             setPadding(0, px(2), 0, px(8))
         })
-        val ramChoices = ImageStore.availableRamChoices(this)
-        val ramTitle = text("Giới hạn RAM cho MAX", 13f, true).apply {
-            visibility = if (ImageStore.maxQuality(this@MainActivity)) View.VISIBLE else View.GONE
-            setPadding(0, px(6), 0, px(2))
-        }
-        val ramSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item,
-                ramChoices.map { "$it MB" }).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-            val selected = ramChoices.indexOf(ImageStore.maxRamMb(this@MainActivity)).coerceAtLeast(0)
-            setSelection(selected)
-            visibility = if (ImageStore.maxQuality(this@MainActivity)) View.VISIBLE else View.GONE
-            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    if (position in ramChoices.indices) {
-                        ImageStore.setMaxRamMb(this@MainActivity, ramChoices[position])
-                        if (ImageStore.maxQuality(this@MainActivity)) refreshPreview()
-                    }
-                }
-            }
-        }
-        val ramHint = text("Ứng dụng tự giới hạn lựa chọn theo bộ nhớ heap để giảm nguy cơ hết RAM.", 11f, false, muted).apply {
-            visibility = if (ImageStore.maxQuality(this@MainActivity)) View.VISIBLE else View.GONE
-        }
-        val maxSwitch = Switch(this).apply {
-            text = "Chế độ MAX – tăng chi tiết và độ chính xác màu"
-            isChecked = ImageStore.maxQuality(this@MainActivity)
-            setTextColor(ink)
-            setOnCheckedChangeListener { _, checked ->
-                ImageStore.setMaxQuality(this@MainActivity, checked)
-                ramTitle.visibility = if (checked) View.VISIBLE else View.GONE
-                ramSpinner.visibility = if (checked) View.VISIBLE else View.GONE
-                ramHint.visibility = if (checked) View.VISIBLE else View.GONE
-                refreshPreview()
-            }
-        }
-        settings.addView(maxSwitch)
-        settings.addView(ramTitle)
-        settings.addView(ramSpinner)
-        settings.addView(ramHint)
         // Kiểu vẽ: ảnh thường hoặc vẽ nhân vật theo tab bộ phận (Áo / Quần / Đầu).
         settings.addView(text("Kiểu vẽ", 14f, true).apply { setPadding(0, px(4), 0, px(6)) })
         val kindRow = LinearLayout(this).apply {
@@ -242,8 +203,55 @@ class MainActivity : Activity() {
         kindBtns.forEach { kindRow.addView(it) }
         settings.addView(kindRow)
         kindNote = text("", 12f, false, muted).apply { setPadding(0, px(6), 0, px(6)) }
-                settings.addView(kindNote)
+        settings.addView(kindNote)
         styleKindBtns()
+
+        // MAX chỉ bật khi người dùng chủ động chọn; phần chọn RAM chỉ hiện khi MAX bật.
+        val maxSwitch = Switch(this).apply {
+            text = "Bật chế độ MAX (chi tiết và màu chính xác hơn)"
+            textSize = 14f
+            setTextColor(ink)
+            isChecked = ImageStore.maxQuality(this@MainActivity)
+            layoutParams = lp(8)
+        }
+        settings.addView(maxSwitch)
+
+        val ramBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = lp(4)
+        }
+        ramBox.addView(text("Giới hạn RAM cho MAX", 13f, true))
+        ramBox.addView(text("Chọn mức an toàn theo bộ nhớ ứng dụng trên thiết bị.", 11f, false, muted))
+        val ramChoices = ImageStore.availableRamChoices(this)
+        val ramSpinner = Spinner(this).apply {
+            val adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                ramChoices.map { "$it MB" }
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            this.adapter = adapter
+            setSelection(ramChoices.indexOf(ImageStore.maxRamMb(this@MainActivity)).coerceAtLeast(0))
+        }
+        ramBox.addView(ramSpinner)
+        settings.addView(ramBox)
+        ramBox.visibility = if (ImageStore.maxQuality(this)) View.VISIBLE else View.GONE
+
+        ramSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val selectedMb = ramChoices[position]
+                if (ImageStore.maxRamMb(this@MainActivity) != selectedMb) {
+                    ImageStore.setMaxRamMb(this@MainActivity, selectedMb)
+                    refreshPreview()
+                }
+            }
+        }
+        maxSwitch.setOnCheckedChangeListener { _, enabled ->
+            ImageStore.setMaxQuality(this@MainActivity, enabled)
+            ramBox.visibility = if (enabled) View.VISIBLE else View.GONE
+            refreshPreview()
+        }
+
         progLabel = text("", 13f)
         settings.addView(progLabel)
         settings.addView(SeekBar(this).apply {
@@ -263,7 +271,7 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
             })
         })
-                column.addView(settings)
+        column.addView(settings)
 
         // Thẻ xem trước.
         val previewCard = card()
@@ -373,7 +381,8 @@ class MainActivity : Activity() {
                         val kind = BodyKind.values()[mode - 1]
                         val bs = BodyPlanner.Session(
                             bmp, cal, w, h, px, kind, ImageStore.detail(ctx), rows,
-                            ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx)
+                            ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx),
+                            ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx)
                         )
                         val (bplan, bsteps) = bs.stepsFor(0)
                         val bms = DrawPlan.estimateMs(bsteps) * bs.count
@@ -396,7 +405,8 @@ class MainActivity : Activity() {
                     }
                     val ss = PartPlanner.Session(
                         bmp, cal, w, h, px, ImageStore.detail(ctx), ImageStore.fit(ctx), rows,
-                        ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), ImageStore.parts(ctx), ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx)
+                        ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), ImageStore.parts(ctx),
+                        ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx)
                     )
                     // Chỉ xử lý phần 1 để ước tính (các phần còn lại tương tự); xem phần khác khi bấm vào hình.
                     val (plan, steps) = ss.stepsFor(0)
@@ -416,114 +426,4 @@ class MainActivity : Activity() {
                             preview.setImageBitmap(plan.preview)
                             info.text = partCaption()
                         }
-                    }
-                } catch (e: Throwable) {
-                    runOnUiThread {
-                        if (my == planVersion) info.text = "Lỗi xử lý ảnh (thiếu RAM): giảm Progressive."
-                    }
-                }
-            }
-        }.start()
-    }
-
-    /** Bấm vào hình xem trước: gom màu và hiện phần kế tiếp (xử lý ở luồng nền, một phần mỗi lần). */
-    private fun showNextPart() {
-        val bs = bodySession
-        if (bs != null) {
-            showNextTab(bs)
-            return
-        }
-        val ss = session ?: return
-        if (ss.count <= 1) return
-        val my = planVersion
-        partIdx = (partIdx + 1) % ss.count
-        val idx = partIdx
-        info.text = "Đang xử lý phần ${idx + 1}…"
-        Thread {
-            try {
-                val plan = ss.planOnly(idx)
-                runOnUiThread {
-                    if (my == planVersion && idx == partIdx) {
-                        preview.setImageBitmap(plan.preview)
-                        info.text = partCaption()
-                    }
-                }
-            } catch (e: Throwable) {
-                runOnUiThread { info.text = "Lỗi xử lý phần ${idx + 1} (thiếu RAM)." }
-            }
-        }.start()
-    }
-
-    /** Chế độ Áo / Quần / Đầu: bấm vào hình để xem số nét của tab kế tiếp. */
-    private fun showNextTab(bs: BodyPlanner.Session) {
-        if (bs.count <= 1) return
-        val my = planVersion
-        partIdx = (partIdx + 1) % bs.count
-        val idx = partIdx
-        Thread {
-            try {
-                val (_, st) = bs.stepsFor(idx)
-                val line = "Tab ${idx + 1}/${bs.count}: ${bs.kind.parts[idx].name} · ${DrawPlan.drawStrokeCount(st)} nét " +
-                    "(bấm vào hình để xem tab khác)\n$partsMsg"
-                runOnUiThread { if (my == planVersion && idx == partIdx) info.text = line }
-            } catch (e: Throwable) {
-                runOnUiThread { info.text = "Lỗi xử lý tab ${idx + 1} (thiếu RAM)." }
-            }
-        }.start()
-    }
-
-    private fun styleKindBtns() {
-        val sel = ImageStore.bodyMode(this)
-        val d = resources.displayMetrics.density
-        kindBtns.forEachIndexed { i, b ->
-            val on = i == sel
-            b.background = GradientDrawable().apply {
-                setColor(if (on) teal else Color.WHITE)
-                cornerRadius = 12 * d
-                setStroke(d.toInt().coerceAtLeast(1), teal)
-            }
-            b.setTextColor(if (on) Color.WHITE else teal)
-        }
-        kindNote.text = if (sel == 0) {
-            "Vẽ ảnh bình thường trên khung HiPaint."
-        } else {
-            val kind = BodyKind.values()[sel - 1]
-            "${kind.label}: mở đúng màn hình ${kind.label.lowercase()} trong HiPaint, để tab đầu tiên đang chọn " +
-                "(${kind.parts.joinToString(" → ") { it.name }}), rồi bấm “Vẽ ảnh” trên bảng nổi. " +
-                "App tự cắt ảnh theo từng bộ phận và chuyển tab. Chế độ này không chia 16 mảnh."
-        }
-    }
-
-    private fun partCaption(): String {
-        val n = session?.count ?: 1
-        return if (n > 1) "Phần ${partIdx + 1}/$n (bấm vào hình để xem phần khác)\n$partsMsg" else partsMsg
-    }
-
-    /** Hiện giá trị Progressive đã chọn và số hàng thực tế sẽ dùng (bị chặn bởi canvas / bộ nhớ). */
-    private fun updateProgLabel() {
-        val lim = ImageStore.progressive(this)
-        progLabel.text = if (lim == 0) {
-            "Progressive: 0 (tự động)"
-        } else {
-            val (_, h) = Screen.realSize(this)
-            val c = Calibration(this).canvas()
-            val eff = ImagePlanner.effectiveRows(lim, (c.bottom - c.top) * h)
-            "Progressive: ${lim}p → vẽ $eff hàng" + (if (eff < lim) " (tối đa ${ImagePlanner.MAX_ROWS} hàng để khỏi tràn RAM)" else "")
-        }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        val on = AutoDrawService.instance != null
-        status.text = if (on) "✅ Dịch vụ trợ năng: ĐANG BẬT" else "⚠️ Dịch vụ trợ năng: CHƯA BẬT"
-        status.setTextColor(if (on) 0xFF1B5E20.toInt() else 0xFFE65100.toInt())
-        status.background = GradientDrawable().apply {
-            setColor(if (on) 0xFFE0F2F1.toInt() else 0xFFFFF3E0.toInt())
-            cornerRadius = 12 * resources.displayMetrics.density
-        }
-    }
-
-    private companion object {
-        const val REQ_IMAGE = 1001
-    }
-}
+                   
