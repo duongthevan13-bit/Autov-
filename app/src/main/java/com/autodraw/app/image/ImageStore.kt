@@ -148,3 +148,296 @@ object ImageStore {
     /** MAX đã bỏ cơ chế chia ảnh thành nhiều mảnh; luôn xử lý toàn ảnh. */
     fun parts(ctx: Context): Int = 1
 }
+                }
+            }
+        }
+
+        if (hq) {
+            ImageFilters.sharpen(r, g, b, gw, gh, 0.5f)
+            for (i in 0 until n) {
+                lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
+            }
+        }
+
+        val f0: FloatArray
+        val f1: FloatArray
+        val f2: FloatArray
+
+        if (hq) {
+            f0 = FloatArray(n)
+            f1 = FloatArray(n)
+            f2 = FloatArray(n)
+            ImageFilters.toLab(r, g, b, f0, f1, f2)
+        } else {
+            f0 = r
+            f1 = g
+            f2 = b
+        }
+
+        val stepS = maxOf(1, n / 250_000)
+        var sample = (0 until n step stepS)
+            .filter { !paperPx[it] }
+            .sortedBy { lum[it] }
+
+        if (sample.isEmpty()) sample = listOf(0)
+
+        val sn = sample.size
+        val c0 = FloatArray(k)
+        val c1 = FloatArray(k)
+        val c2 = FloatArray(k)
+
+        if (hq) {
+            val first = sample[sn / 2]
+            c0[0] = f0[first]
+            c1[0] = f1[first]
+            c2[0] = f2[first]
+
+            val md = FloatArray(sn)
+
+            for (j in 0 until sn) {
+                val i = sample[j]
+                val d0 = f0[i] - c0[0]
+                val d1 = f1[i] - c1[0]
+                val d2 = f2[i] - c2[0]
+                md[j] = d0 * d0 + d1 * d1 + d2 * d2
+            }
+
+            for (c in 1 until k) {
+                var bj = 0
+                for (j in 1 until sn) {
+                    if (md[j] > md[bj]) bj = j
+                }
+
+                val i = sample[bj]
+                c0[c] = f0[i]
+                c1[c] = f1[i]
+                c2[c] = f2[i]
+
+                for (j in 0 until sn) {
+                    val q = sample[j]
+                    val d0 = f0[q] - c0[c]
+                    val d1 = f1[q] - c1[c]
+                    val d2 = f2[q] - c2[c]
+                    val dd = d0 * d0 + d1 * d1 + d2 * d2
+                    if (dd < md[j]) md[j] = dd
+                }
+            }
+        } else {
+            for (c in 0 until k) {
+                val idx = sample[(((c + 0.5f) / k) * sn).toInt().coerceIn(0, sn - 1)]
+                c0[c] = f0[idx]
+                c1[c] = f1[idx]
+                c2[c] = f2[idx]
+            }
+        }
+
+        val label = IntArray(n)
+
+        fun assignOne(i: Int) {
+            var best = 0
+            var bd = Float.MAX_VALUE
+
+            for (c in 0 until k) {
+                val d0 = f0[i] - c0[c]
+                val d1 = f1[i] - c1[c]
+                val d2 = f2[i] - c2[c]
+                val dd = d0 * d0 + d1 * d1 + d2 * d2
+
+                if (dd < bd) {
+                    bd = dd
+                    best = c
+                }
+            }
+
+            label[i] = best
+        }
+
+        for (iter in 0 until 60) {
+            for (i in sample) assignOne(i)
+
+            val s0 = FloatArray(k)
+            val s1 = FloatArray(k)
+            val s2 = FloatArray(k)
+            val cnt = IntArray(k)
+
+            for (i in sample) {
+                val c = label[i]
+                s0[c] += f0[i]
+                s1[c] += f1[i]
+                s2[c] += f2[i]
+                cnt[c]++
+            }
+
+            var moved = 0f
+
+            for (c in 0 until k) {
+                if (cnt[c] > 0) {
+                    val n0 = s0[c] / cnt[c]
+                    val n1 = s1[c] / cnt[c]
+                    val n2 = s2[c] / cnt[c]
+
+                    moved += abs(n0 - c0[c]) +
+                        abs(n1 - c1[c]) +
+                        abs(n2 - c2[c])
+
+                    c0[c] = n0
+                    c1[c] = n1
+                    c2[c] = n2
+                }
+            }
+
+            if (moved < 0.02f * k) break
+        }
+
+        for (i in 0 until n) {
+            if (paperPx[i]) label[i] = k else assignOne(i)
+        }
+
+        val cr = FloatArray(k)
+        val cg = FloatArray(k)
+        val cb = FloatArray(k)
+
+        run {
+            val cnt = IntArray(k)
+
+            for (i in 0 until n) {
+                val c = label[i]
+                if (c == k) continue
+                cr[c] += r[i]
+                cg[c] += g[i]
+                cb[c] += b[i]
+                cnt[c]++
+            }
+
+            for (c in 0 until k) {
+                if (cnt[c] > 0) {
+                    val invCount = 1f / cnt[c].toFloat()
+                    cr[c] *= invCount
+                    cg[c] *= invCount
+                    cb[c] *= invCount
+                }
+            }
+        }
+
+        ImageFilters.removeSpecks(
+            label, gw, gh, k,
+            maxOf(2, gw / 300),
+            c0, c1, c2
+        )
+
+        val smooth = label
+        val hsv = FloatArray(3)
+        val count = IntArray(k + 1)
+
+        for (i in 0 until n) count[smooth[i]]++
+
+        class Cluster(
+            val id: Int,
+            val rgb: Int,
+            val h: Float,
+            val s: Float,
+            val v: Float,
+            val lum: Float,
+            val paper: Boolean
+        )
+
+        val clusters = (0..k).filter { count[it] > 0 }.map { c ->
+            if (c == k) {
+                Cluster(k, PAPER_PURPLE, 285f, 0.016f, 0.99f, 250f, true)
+            } else {
+                val rgb = Color.rgb(
+                    cr[c].roundToInt().coerceIn(0, 255),
+                    cg[c].roundToInt().coerceIn(0, 255),
+                    cb[c].roundToInt().coerceIn(0, 255)
+                )
+
+                Color.colorToHSV(rgb, hsv)
+
+                val l = 0.299f * cr[c] + 0.587f * cg[c] + 0.114f * cb[c]
+
+                Cluster(
+                    c, rgb, hsv[0], hsv[1], hsv[2], l,
+                    if (darkPaper) hsv[2] <= 0.12f
+                    else isPaperPurple(hsv[0], hsv[1], hsv[2])
+                )
+            }
+        }
+
+        val drawn = clusters.filter { !it.paper }.sortedByDescending { it.lum }
+        val order = IntArray(k + 1) { -1 }
+
+        for (j in drawn.indices) order[drawn[j].id] = j
+
+        val layerSegs = Array(drawn.size) { ArrayList<Seg>() }
+
+        for (y in 0 until gh) {
+            val base = y * gw
+
+            for (j in drawn.indices) {
+                var x = 0
+
+                while (x < gw) {
+                    if (order[smooth[base + x]] >= j) {
+                        var e = x
+
+                        while (e + 1 < gw && order[smooth[base + e + 1]] >= j) e++
+
+                        layerSegs[j].add(Seg(y, x, e))
+                        x = e + 1
+                    } else x++
+                }
+            }
+        }
+
+        val planned = drawn.mapIndexed { j, cl ->
+            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, layerSegs[j])
+        }
+
+        val paperById = clusters.associate { it.id to it.paper }
+        val rgbById = clusters.associate { it.id to it.rgb }
+        val small = Bitmap.createBitmap(gw, gh, Bitmap.Config.ARGB_8888)
+        val paperCol = if (darkPaper) 0xFF010101.toInt() else 0xFFF2F2F2.toInt()
+        val outPx = IntArray(n)
+
+        for (i in 0 until n) {
+            val id = smooth[i]
+            outPx[i] = if (paperById[id] == true) paperCol
+            else (rgbById[id] ?: Color.WHITE)
+        }
+
+        small.setPixels(outPx, 0, gw, 0, 0, gw, gh)
+
+        val scale = (480 / gw).coerceAtLeast(1)
+        val preview = Bitmap.createScaledBitmap(
+            small,
+            gw * scale,
+            gh * scale,
+            false
+        )
+
+        return Plan(gw, gh, planned, preview)
+    }
+
+    const val MAX_ROWS = 1800
+    const val ULTRA_MAX_ROWS = 2500
+    const val MAX_RAM_FOR_ULTRA_ROWS_MB = 200 * 1024
+
+    /**
+     * Máy có ngân sách RAM MAX lớn hơn 200 GB mới được bỏ giới hạn 1800 lên 2500 hàng.
+     * Vẫn giữ giới hạn theo chiều cao canvas để không tạo nét nhỏ hơn khả năng hiển thị.
+     */
+    fun effectiveRows(
+        progressive: Int,
+        canvasHeightPx: Float,
+        maxQuality: Boolean = false,
+        maxRamMb: Int = 64
+    ): Int {
+        if (progressive <= 0) return 0
+        val rowLimit = if (maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB) ULTRA_MAX_ROWS else MAX_ROWS
+        val canvasLimit = canvasHeightPx.toInt().coerceAtLeast(8)
+        return minOf(progressive, rowLimit, canvasLimit).coerceAtLeast(8)
+    }
+
+    fun isDarkBackground(src: Bitmap): Boolean =
+        ImageFilters.hasDarkBorder(src)
+}
