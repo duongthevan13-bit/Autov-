@@ -148,3 +148,4 @@ object ImageStore {
     /** MAX đã bỏ cơ chế chia ảnh thành nhiều mảnh; luôn xử lý toàn ảnh. */
     fun parts(ctx: Context): Int = 1
 }
+    
