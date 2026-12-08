@@ -246,16 +246,10 @@ class MainActivity : Activity() {
                 }
             }
         }
-        maxSwitch.setOnCheckedChangeListener { _, enabled ->
-            ImageStore.setMaxQuality(this@MainActivity, enabled)
-            ramBox.visibility = if (enabled) View.VISIBLE else View.GONE
-            refreshPreview()
-        }
-
         progLabel = text("", 13f)
         settings.addView(progLabel)
-        settings.addView(SeekBar(this).apply {
-            max = ImageStore.MAX_PROGRESSIVE
+        val progressiveBar = SeekBar(this).apply {
+            max = ImageStore.maxProgressive(this@MainActivity)
             progress = ImageStore.progressive(this@MainActivity)
             progressTintList = ColorStateList.valueOf(teal)
             thumbTintList = ColorStateList.valueOf(teal)
@@ -268,9 +262,18 @@ class MainActivity : Activity() {
                 }
 
                 override fun onStartTrackingTouch(sb: SeekBar) = Unit
-                                override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
+                override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
             })
-        })
+        }
+        settings.addView(progressiveBar)
+        maxSwitch.setOnCheckedChangeListener { _, enabled ->
+            ImageStore.setMaxQuality(this@MainActivity, enabled)
+            ramBox.visibility = if (enabled) View.VISIBLE else View.GONE
+            progressiveBar.max = ImageStore.maxProgressive(this@MainActivity)
+                        progressiveBar.progress = ImageStore.progressive(this@MainActivity)
+            updateProgLabel()
+            refreshPreview()
+        }
         column.addView(settings)
 
         // Thẻ xem trước.
@@ -375,7 +378,7 @@ class MainActivity : Activity() {
                     val cal = Calibration(ctx)
                     val c = cal.canvas()
                     val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
-                    val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height())
+                    val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height(), ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx))
                     val mode = ImageStore.bodyMode(ctx)
                     if (mode != 0) {
                         val kind = BodyKind.values()[mode - 1]
@@ -517,8 +520,9 @@ class MainActivity : Activity() {
         } else {
             val (_, h) = Screen.realSize(this)
             val c = Calibration(this).canvas()
-            val eff = ImagePlanner.effectiveRows(lim, (c.bottom - c.top) * h)
-            "Progressive: ${lim}p → vẽ $eff hàng" + (if (eff < lim) " (tối đa ${ImagePlanner.MAX_ROWS} hàng để khỏi tràn RAM)" else "")
+            val eff = ImagePlanner.effectiveRows(lim, (c.bottom - c.top) * h, ImageStore.maxQuality(this), ImageStore.maxRamMb(this))
+            val rowLimit = if (ImageStore.maxQuality(this) && ImageStore.maxRamMb(this) > ImagePlanner.MAX_RAM_FOR_ULTRA_ROWS_MB) ImagePlanner.ULTRA_MAX_ROWS else ImagePlanner.MAX_ROWS
+            "Progressive: ${lim}p → vẽ $eff hàng" + (if (eff < lim) " (giới hạn $rowLimit hàng theo RAM / chiều cao khung)" else "")
         }
     }
 
