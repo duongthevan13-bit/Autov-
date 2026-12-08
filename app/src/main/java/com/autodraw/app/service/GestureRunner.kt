@@ -39,8 +39,8 @@ sealed class Step {
 }
 
 /** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
-fun stepCostMs(step: Step): Long = 80L + when (step) {
-    is Step.Stroke -> step.durationMs
+fun stepCostMs(step: Step, strokeScale: Float = 1f): Long = 80L + when (step) {
+    is Step.Stroke -> if (step.seg != null) (step.durationMs * strokeScale.coerceIn(0.5f, 3f)).toLong() else step.durationMs
     is Step.Wait -> step.ms
     is Step.Tap -> 40L
     is Step.CheckColor -> 700L
@@ -111,6 +111,11 @@ class GestureRunner(private val service: AccessibilityService) {
     private var queuedMs = 0L
     private var curCost = 0L
     private var curStartedAt = 0L
+    /** Hệ số chỉ được thay đổi giữa hai lượt vẽ để tổng thời gian của một lượt luôn nhất quán. */
+    private var strokeScale = DrawPlan.strokeTimeScale(service)
+    private var measuredStrokeMs = 0L
+    private var predictedStrokeMs = 0L
+    private var measuredStrokeCount = 0
 
     /** Thời gian ước tính còn lại (ms): các bước đang chờ + phần chưa xong của bước đang chạy. */
     fun remainingMs(): Long {
@@ -129,10 +134,14 @@ class GestureRunner(private val service: AccessibilityService) {
         queue.addAll(steps)
         retries = 0
         lastError = null
+        strokeScale = DrawPlan.strokeTimeScale(service)
+        measuredStrokeMs = 0L
+        predictedStrokeMs = 0L
+        measuredStrokeCount = 0
         colorChecks = 0
         colorMismatch = 0
         colorDiffSum = 0
-        queuedMs = steps.sumOf { stepCostMs(it) }
+        queuedMs = steps.sumOf { stepCostMs(it, strokeScale) }
         totalMs = queuedMs
         curCost = 0L
         finished = false
@@ -175,10 +184,11 @@ class GestureRunner(private val service: AccessibilityService) {
         val step = queue.removeFirstOrNull()
         if (step == null) {
             finished = true
+            saveStrokeCalibration()
             setState(State.IDLE)
             return
         }
-        val cost = stepCostMs(step)
+        val cost = stepCostMs(step, strokeScale)
         queuedMs = (queuedMs - cost).coerceAtLeast(0L)
         curCost = cost
         curStartedAt = SystemClock.elapsedRealtime()
@@ -189,7 +199,7 @@ class GestureRunner(private val service: AccessibilityService) {
             is Step.Wait -> handler.postDelayed({ onStepDone(gen, step, true) }, step.ms)
             is Step.CheckColor -> handler.postDelayed({ checkColor(step, gen) }, 400L)
             is Step.Part -> handler.post { onStepDone(gen, step, true) }
-            is Step.NextTab -> handler.postDelayed({ nextTab(step, gen, 0) }, 300L)
+                        is Step.NextTab -> handler.postDelayed({ nextTab(step, gen, 0) }, 300L)
             is Step.Load -> {
                 val prov = partProvider
                 if (prov == null) {
@@ -199,7 +209,7 @@ class GestureRunner(private val service: AccessibilityService) {
                     prov(step.index) { list ->
                         if (gen == generation) {
                             queue.addAll(0, list)
-                            val add = list.sumOf { stepCostMs(it) }
+                            val add = list.sumOf { stepCostMs(it, strokeScale) }
                             queuedMs += add
                             totalMs += add
                             onStepDone(gen, step, true)
@@ -346,11 +356,16 @@ class GestureRunner(private val service: AccessibilityService) {
 
         if (success) {
             retries = 0
+            if (state == State.RUNNING && step is Step.Stroke && step.seg != null) {
+                measuredStrokeMs += (SystemClock.elapsedRealtime() - curStartedAt).coerceAtLeast(1L)
+                predictedStrokeMs += stepCostMs(step, strokeScale)
+                measuredStrokeCount++
+            }
             onStepCompleted?.invoke(step)
         } else if (retries < MAX_RETRIES) {
             retries++
             queue.addFirst(step)
-            queuedMs += stepCostMs(step)
+            queuedMs += stepCostMs(step, strokeScale)
         } else {
             // Không báo hoàn thành giả khi một nét không thể gửi tới Android.
             lastError = "Android đã từ chối nét vẽ sau ${MAX_RETRIES + 1} lần thử. Hãy kiểm tra quyền Trợ năng và thử lại."
@@ -363,6 +378,16 @@ class GestureRunner(private val service: AccessibilityService) {
         }
 
         if (state == State.RUNNING) handler.postDelayed({ next() }, GAP_MS)
+    }
+
+    /** Lưu hiệu chuẩn khi lượt vẽ hoàn tất; không học từ lượt bị người dùng dừng giữa chừng. */
+    private fun saveStrokeCalibration() {
+        if (measuredStrokeCount < 8 || predictedStrokeMs <= 0L) return
+        val observed = (measuredStrokeMs.toDouble() / predictedStrokeMs.toDouble()).toFloat()
+            .coerceIn(0.5f, 3f)
+        val updated = (strokeScale * 0.65f + observed * 0.35f).coerceIn(0.5f, 3f)
+        service.applicationContext.getSharedPreferences("draw_timing", android.content.Context.MODE_PRIVATE)
+            .edit().putFloat("stroke_scale", updated).apply()
     }
 
     private companion object {
