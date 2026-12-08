@@ -102,6 +102,42 @@ object ImageStore {
     /** Đã bỏ nút MAX: không còn chia ảnh thành nhiều mảnh. */
     fun parts(ctx: Context): Int = 1
 
-    /** Đã bỏ nút MAX: chất lượng cao (128 màu, so màu Lab, làm nét, lưới 1200 ô ngang) luôn bật. */
-    fun maxQuality(ctx: Context): Boolean = true
+    /** MAX tắt mặc định để giữ tốc độ và cách xử lý cơ bản của bản cũ. */
+    fun maxQuality(ctx: Context): Boolean = prefs(ctx).getBoolean("max_quality", false)
+
+    fun setMaxQuality(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean("max_quality", enabled).apply()
+    }
+
+    /** Ngân sách xử lý MAX; luôn giới hạn theo heap tối đa thực tế của thiết bị. */
+    fun maxRamMb(ctx: Context): Int {
+        val heapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt()
+        val safeMax = (heapMb * 0.55f).toInt().coerceAtLeast(128)
+        val saved = prefs(ctx).getInt("max_ram_mb", 512)
+        return saved.coerceIn(128, safeMax)
+    }
+
+    fun setMaxRamMb(ctx: Context, mb: Int) {
+        val heapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt()
+        val safeMax = (heapMb * 0.55f).toInt().coerceAtLeast(128)
+        prefs(ctx).edit().putInt("max_ram_mb", mb.coerceIn(128, safeMax)).apply()
+    }
+
+    fun availableRamChoices(ctx: Context): List<Int> {
+        val heapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L)).toInt()
+        val cap = (heapMb * 0.55f).toInt().coerceAtLeast(128)
+        return listOf(128, 192, 256, 384, 512, 768, 1024, 1536, 2048)
+            .filter { it <= cap }.ifEmpty { listOf(cap) }
+    }
+
+    /** Trần số hàng khi MAX dùng lưới chỉ định thủ công; giảm đỉnh bộ nhớ trên máy yếu. */
+    fun maxRowsForMax(ctx: Context): Int = when {
+        maxRamMb(ctx) < 256 -> 360
+        maxRamMb(ctx) < 384 -> 480
+        maxRamMb(ctx) < 512 -> 600
+        maxRamMb(ctx) < 768 -> 760
+        maxRamMb(ctx) < 1024 -> 900
+        maxRamMb(ctx) < 1536 -> 1050
+        else -> 1200
+    }
 }
