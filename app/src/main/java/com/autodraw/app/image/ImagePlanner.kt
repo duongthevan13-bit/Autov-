@@ -160,7 +160,8 @@ object ImagePlanner {
         rows: Int = 0,
         fit: Int = FIT_WHOLE,
         forceDark: Boolean? = null,
-        maxQuality: Boolean = false
+        maxQuality: Boolean = false,
+        maxRamMb: Int = 512
     ): Plan {
         val d = detail.coerceIn(0, 2)
         val gw: Int
@@ -170,12 +171,31 @@ object ImagePlanner {
             gh = rows.coerceIn(8, MAX_ROWS)
             gw = (gh * canvasAspect).roundToInt().coerceIn(8, 50000)
         } else {
-            gw = if (maxQuality) MAX_GRID_W else GRID_W[d]
+            gw = if (maxQuality) {
+                val ramWidth = when {
+                    maxRamMb < 256 -> 480
+                    maxRamMb < 384 -> 560
+                    maxRamMb < 512 -> 640
+                    maxRamMb < 768 -> 760
+                    maxRamMb < 1024 -> 880
+                    maxRamMb < 1536 -> 1040
+                    else -> MAX_GRID_W
+                }
+                minOf(MAX_GRID_W, ramWidth)
+            } else GRID_W[d]
             gh = (gw / canvasAspect).roundToInt().coerceIn(8, 50000)
         }
 
-        val k = if (maxQuality) MAX_COLORS else COLOR_COUNT[d]
-        val hq = true
+        val k = if (maxQuality) {
+            when {
+                maxRamMb < 256 -> 48
+                maxRamMb < 384 -> 64
+                maxRamMb < 512 -> 80
+                maxRamMb < 768 -> 96
+                else -> MAX_COLORS
+            }
+        } else COLOR_COUNT[d]
+        val hq = maxQuality
         val darkPaper = forceDark ?: ImageFilters.hasDarkBorder(src)
         val grid = ImageFilters.fitScale(src, gw, gh, fit, darkPaper)
         val n = gw * gh
@@ -267,7 +287,7 @@ object ImagePlanner {
                     g[i].roundToInt().coerceIn(0, 255),
                     b[i].roundToInt().coerceIn(0, 255),
                     hv
-                )
+                                    )
                 if (isPaperPurple(hv[0], hv[1], hv[2])) {
                     paperPx[i] = true
                 }
