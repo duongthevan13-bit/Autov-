@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Biến ảnh thành kế hoạch vẽ: cắt giữa theo tỉ lệ canvas, thu về lưới thô, gom màu (k-means),
@@ -161,41 +162,42 @@ object ImagePlanner {
         fit: Int = FIT_WHOLE,
         forceDark: Boolean? = null,
         maxQuality: Boolean = false,
-        maxRamMb: Int = 512
+        maxRamMb: Int = 64
     ): Plan {
         val d = detail.coerceIn(0, 2)
-        val gw: Int
-        val gh: Int
+        var targetGw: Int
+        var targetGh: Int
 
         if (rows > 0) {
-            gh = rows.coerceIn(8, MAX_ROWS)
-            gw = (gh * canvasAspect).roundToInt().coerceIn(8, 50000)
+            val rowLimit = if (maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB) ULTRA_MAX_ROWS else MAX_ROWS
+            targetGh = rows.coerceIn(8, rowLimit)
+            targetGw = (targetGh * canvasAspect).roundToInt().coerceIn(8, 50000)
         } else {
-            gw = if (maxQuality) {
-                val ramWidth = when {
-                    maxRamMb < 256 -> 480
-                    maxRamMb < 384 -> 560
-                    maxRamMb < 512 -> 640
-                    maxRamMb < 768 -> 760
-                    maxRamMb < 1024 -> 880
-                    maxRamMb < 1536 -> 1040
-                    else -> MAX_GRID_W
-                }
-                minOf(MAX_GRID_W, ramWidth)
-            } else GRID_W[d]
-            gh = (gw / canvasAspect).roundToInt().coerceIn(8, 50000)
+            targetGw = if (maxQuality) MAX_GRID_W else GRID_W[d]
+            targetGh = (targetGw / canvasAspect).roundToInt().coerceIn(8, 50000)
         }
 
-        val k = if (maxQuality) {
-            when {
-                maxRamMb < 256 -> 48
-                maxRamMb < 384 -> 64
-                maxRamMb < 512 -> 80
-                maxRamMb < 768 -> 96
-                else -> MAX_COLORS
+        // Giới hạn tổng số ô theo ngân sách RAM người dùng chọn ở MAX.
+        // Ước tính bảo thủ 192 byte/ô, gồm mảng màu, nhãn, bộ lọc, lấy mẫu và bitmap tạm.
+        if (maxQuality) {
+            val budgetBytes = maxRamMb.coerceAtLeast(16).toLong() * 1024L * 1024L
+            val maxCells = (budgetBytes / 192L).coerceAtLeast(64L)
+            val wantedCells = targetGw.toLong() * targetGh.toLong()
+            if (wantedCells > maxCells) {
+                val scale = sqrt(maxCells.toDouble() / wantedCells.toDouble())
+                targetGw = (targetGw * scale).roundToInt().coerceAtLeast(8)
+                targetGh = (targetGh * scale).roundToInt().coerceAtLeast(8)
+                while (targetGw.toLong() * targetGh.toLong() > maxCells) {
+                    if (targetGw >= targetGh && targetGw > 8) targetGw-- else if (targetGh > 8) targetGh-- else break
+                }
             }
-        } else COLOR_COUNT[d]
-        val hq = maxQuality
+        }
+
+        val gw = targetGw
+        val gh = targetGh
+        val k = if (maxQuality) MAX_COLORS else COLOR_COUNT[d]
+        // Giữ nguyên chuỗi lọc hiện có ở cả hai chế độ; MAX tăng độ phân giải và số màu.
+        val hq = true
         val darkPaper = forceDark ?: ImageFilters.hasDarkBorder(src)
         val grid = ImageFilters.fitScale(src, gw, gh, fit, darkPaper)
         val n = gw * gh
@@ -287,10 +289,10 @@ object ImagePlanner {
                     g[i].roundToInt().coerceIn(0, 255),
                     b[i].roundToInt().coerceIn(0, 255),
                     hv
-                                    )
+                )
                 if (isPaperPurple(hv[0], hv[1], hv[2])) {
                     paperPx[i] = true
-                }
+                                    }
             }
         }
 
@@ -561,16 +563,23 @@ object ImagePlanner {
     }
 
     const val MAX_ROWS = 1800
+    const val ULTRA_MAX_ROWS = 2500
+    const val MAX_RAM_FOR_ULTRA_ROWS_MB = 200 * 1024
 
     /**
-     * Số hàng không được vượt quá số pixel thực có theo chiều cao canvas.
-     * Nếu không giới hạn, ví dụ chọn 1800 hàng trên canvas chỉ cao 900 px,
-     * mỗi hàng nhỏ hơn 1 px, tạo ra lượng nét rất lớn mà màn hình không thể hiển thị thêm chi tiết.
+     * Máy có ngân sách RAM MAX lớn hơn 200 GB mới được bỏ giới hạn 1800 lên 2500 hàng.
+     * Vẫn giữ giới hạn theo chiều cao canvas để không tạo nét nhỏ hơn khả năng hiển thị.
      */
-    fun effectiveRows(progressive: Int, canvasHeightPx: Float): Int {
+    fun effectiveRows(
+        progressive: Int,
+        canvasHeightPx: Float,
+        maxQuality: Boolean = false,
+        maxRamMb: Int = 64
+    ): Int {
         if (progressive <= 0) return 0
+        val rowLimit = if (maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB) ULTRA_MAX_ROWS else MAX_ROWS
         val canvasLimit = canvasHeightPx.toInt().coerceAtLeast(8)
-        return minOf(progressive, MAX_ROWS, canvasLimit).coerceAtLeast(8)
+        return minOf(progressive, rowLimit, canvasLimit).coerceAtLeast(8)
     }
 
     fun isDarkBackground(src: Bitmap): Boolean =
