@@ -270,7 +270,7 @@ class MainActivity : Activity() {
             ImageStore.setMaxQuality(this@MainActivity, enabled)
             ramBox.visibility = if (enabled) View.VISIBLE else View.GONE
             progressiveBar.max = ImageStore.maxProgressive(this@MainActivity)
-                        progressiveBar.progress = ImageStore.progressive(this@MainActivity)
+                                    progressiveBar.progress = ImageStore.progressive(this@MainActivity)
             updateProgLabel()
             refreshPreview()
         }
@@ -388,7 +388,7 @@ class MainActivity : Activity() {
                             ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx)
                         )
                         val (bplan, bsteps) = bs.stepsFor(0)
-                        val bms = DrawPlan.estimateMs(bsteps) * bs.count
+                        val bms = DrawPlan.estimateMs(bsteps, DrawPlan.strokeTimeScale(ctx)) * bs.count
                         val bfinish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + bms))
                         val bmsg = "⏱ Ước tính cả ${kind.label}: ${formatDuration(bms)} (vẽ ngay thì xong lúc $bfinish)\n" +
                             "Hình: ảnh đã căn vào khung xương mẫu. Mỗi tab chỉ vẽ phần thuộc bộ phận đó."
@@ -414,7 +414,7 @@ class MainActivity : Activity() {
                     // Chỉ xử lý phần 1 để ước tính (các phần còn lại tương tự); xem phần khác khi bấm vào hình.
                     val (plan, steps) = ss.stepsFor(0)
                     val n = ss.count
-                    val ms = DrawPlan.estimateMs(steps) * n + ss.frameOverheadMs()
+                    val ms = DrawPlan.estimateMs(steps, DrawPlan.strokeTimeScale(ctx)) * n + ss.frameOverheadMs()
                     val finish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + ms))
                     val rowPx = (px.height() / plan.gridH).toInt()
                     val msg = "~${DrawPlan.drawStrokeCount(steps)} nét/phần, ${plan.colors.size} màu, lưới ${plan.gridW}×${plan.gridH}\n" +
