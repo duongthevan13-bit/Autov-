@@ -177,11 +177,13 @@ object ImagePlanner {
             targetGh = (targetGw / canvasAspect).roundToInt().coerceIn(8, 50000)
         }
 
-        // Giới hạn tổng số ô theo ngân sách RAM người dùng chọn ở MAX.
-        // Ước tính bảo thủ 192 byte/ô, gồm mảng màu, nhãn, bộ lọc, lấy mẫu và bitmap tạm.
+        // MAX dùng ngân sách người dùng chọn, nhưng không vượt quá phần heap
+        // hiện còn khả dụng. Dự trù 256 byte/ô cho bitmap, mảng màu, Lab,
+        // lấy mẫu, lọc và các mảng tạm để tránh OOM khi ảnh lớn.
+        val maxBudgetMb = if (maxQuality) effectiveRamBudgetMb(maxRamMb) else 0
         if (maxQuality) {
-            val budgetBytes = maxRamMb.coerceAtLeast(16).toLong() * 1024L * 1024L
-            val maxCells = (budgetBytes / 192L).coerceAtLeast(64L)
+            val budgetBytes = maxBudgetMb.toLong() * 1024L * 1024L
+            val maxCells = (budgetBytes / MAX_BYTES_PER_CELL).coerceAtLeast(64L)
             val wantedCells = targetGw.toLong() * targetGh.toLong()
             if (wantedCells > maxCells) {
                 val scale = sqrt(maxCells.toDouble() / wantedCells.toDouble())
@@ -195,7 +197,8 @@ object ImagePlanner {
 
         val gw = targetGw
         val gh = targetGh
-        val k = if (maxQuality) MAX_COLORS else COLOR_COUNT[d]
+        // Máy ít RAM dùng ít cụm màu hơn; máy có ngân sách lớn phân biệt màu tốt hơn.
+        val k = if (maxQuality) maxColorsForBudget(maxBudgetMb) else COLOR_COUNT[d]
         // Giữ nguyên chuỗi lọc hiện có ở cả hai chế độ; MAX tăng độ phân giải và số màu.
         val hq = true
         val darkPaper = forceDark ?: ImageFilters.hasDarkBorder(src)
@@ -219,7 +222,15 @@ object ImagePlanner {
         }
 
         if (hq) {
-            val ss = if (n <= 700_000) 3 else 2
+            // MAX điều chỉnh supersampling theo RAM thực sự còn cấp phát được.
+            // Chế độ thường giữ nguyên mức lấy mẫu cũ.
+            val ss = if (!maxQuality) {
+                if (n <= 700_000) 3 else 2
+            } else when {
+                maxBudgetMb >= 512 -> 3
+                maxBudgetMb >= 128 -> 2
+                else -> 1
+            }
             val big = ImageFilters.fitScale(src, gw * ss, gh * ss, fit, darkPaper)
             val bw = gw * ss
             val bp = IntArray(bw * gh * ss)
@@ -273,7 +284,14 @@ object ImagePlanner {
         }
 
         if (hq) {
-            ImageFilters.bilateral(r, g, b, gw, gh, if (n <= 700_000) 3 else 2)
+            val bilateralPasses = if (!maxQuality) {
+                if (n <= 700_000) 3 else 2
+            } else when {
+                maxBudgetMb >= 512 -> 3
+                maxBudgetMb >= 128 -> 2
+                else -> 1
+            }
+            ImageFilters.bilateral(r, g, b, gw, gh, bilateralPasses)
             for (i in 0 until n) {
                 lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
             }
@@ -292,10 +310,10 @@ object ImagePlanner {
                 )
                 if (isPaperPurple(hv[0], hv[1], hv[2])) {
                     paperPx[i] = true
-                                    }
+                }
             }
         }
-
+        
         if (hq) {
             ImageFilters.sharpen(r, g, b, gw, gh, 0.5f)
             for (i in 0 until n) {
@@ -560,6 +578,30 @@ object ImagePlanner {
         )
 
         return Plan(gw, gh, planned, preview)
+    }
+
+    // Ước lượng bộ nhớ tạm trên mỗi ô lưới; dùng Long để tránh tràn số.
+    private const val MAX_BYTES_PER_CELL = 256L
+
+    /** Ngân sách MAX là giới hạn trên, không phải lời hứa cấp phát cố định. */
+    private fun effectiveRamBudgetMb(requestedMb: Int): Int {
+        val runtime = Runtime.getRuntime()
+        val maxHeap = runtime.maxMemory().coerceAtLeast(1L)
+        val usedHeap = (runtime.totalMemory() - runtime.freeMemory()).coerceAtLeast(0L)
+        val currentlyAvailable = (maxHeap - usedHeap).coerceAtLeast(8L * 1024L * 1024L)
+        // Chỉ dùng tối đa 65% heap còn trống, chừa chỗ cho bitmap và UI.
+        val safeBytes = (currentlyAvailable * 0.65).toLong()
+        val requestedBytes = requestedMb.coerceAtLeast(16).toLong() * 1024L * 1024L
+        return (minOf(requestedBytes, safeBytes) / (1024L * 1024L))
+            .toInt().coerceAtLeast(8)
+    }
+
+    private fun maxColorsForBudget(budgetMb: Int): Int = when {
+        budgetMb >= 1024 -> MAX_COLORS
+        budgetMb >= 512 -> 112
+        budgetMb >= 256 -> 96
+        budgetMb >= 128 -> 72
+        else -> 48
     }
 
     const val MAX_ROWS = 1800
