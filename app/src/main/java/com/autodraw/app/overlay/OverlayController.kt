@@ -371,7 +371,7 @@ class OverlayController(
                 try { wm.updateViewLayout(p, lp) } catch (_: IllegalArgumentException) { }
             }
         }
-        if (running) showStopBar() else hideStopBar()
+                if (running) showStopBar() else hideStopBar()
     }
         private fun showStopBar() {
         if (stopBar != null) return
@@ -496,11 +496,14 @@ class OverlayController(
         val brushMax = ImageStore.brushMaxPx(service)
         val parts = if (testBmp != null) 1 else ImageStore.parts(service)
         val maxQ = if (testBmp != null) false else ImageStore.maxQuality(service)
+        val maxRamMb = ImageStore.maxRamMb(service)
         building = true
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height())
-                val session = PartPlanner.Session(bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ)
+                val session = PartPlanner.Session(
+                    bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ, maxRamMb
+                )
                 val (plan, steps) = session.stepsFor(0)
                 ui.post { building = false; if (panel != null) onDone(Built(plan, steps, px, session)) }
             } catch (e: Throwable) {
@@ -526,11 +529,14 @@ class OverlayController(
         val auto = ImageStore.strokeAuto(service)
         val brushMax = ImageStore.brushMaxPx(service)
         val maxQ = ImageStore.maxQuality(service)
+        val maxRamMb = ImageStore.maxRamMb(service)
         building = true
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height())
-                val session = BodyPlanner.Session(bmp, cal, w, h, px, kind, detail, rows, auto, brushMax, maxQ)
+                val session = BodyPlanner.Session(
+                    bmp, cal, w, h, px, kind, detail, rows, auto, brushMax, maxQ, maxRamMb
+                )
                 val (_, steps) = session.stepsFor(0)
                 ui.post {
                     building = false
