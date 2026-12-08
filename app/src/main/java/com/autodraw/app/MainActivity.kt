@@ -13,13 +13,13 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.Switch
-import android.widget.Spinner
-import android.widget.ArrayAdapter
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.ArrayAdapter
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.autodraw.app.config.Calibration
@@ -50,9 +50,9 @@ class MainActivity : Activity() {
     private var partIdx = 0
     private var partsMsg = ""
 
-    private val teal = 0xFF8B6CFF.toInt()
-    private val ink = 0xFFF3F1FF.toInt()
-    private val muted = 0xFFAAA7C5.toInt()
+    private val teal = 0xFF00897B.toInt()
+    private val ink = 0xFF263238.toInt()
+    private val muted = 0xFF607D8B.toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,7 +78,7 @@ class MainActivity : Activity() {
 
         fun card(): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = shape(0xFF171A2B.toInt(), 16, 0xFF343854.toInt())
+            background = shape(Color.WHITE, 16, 0xFFDDE6E3.toInt())
             setPadding(px(16), px(14), px(16), px(16))
             elevation = px(2).toFloat()
             layoutParams = lp(12)
@@ -91,7 +91,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setTextColor(if (filled) Color.WHITE else teal)
-            background = if (filled) shape(teal, 14) else shape(0xFF20243A.toInt(), 14, teal)
+            background = if (filled) shape(teal, 14) else shape(Color.WHITE, 14, teal)
             stateListAnimator = null
             minHeight = px(54)
             minimumHeight = px(54)
@@ -103,7 +103,6 @@ class MainActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(18), px(20), px(18), px(28))
-            setBackgroundColor(0xFF0D1020.toInt())
         }
 
         // Đầu trang: hình app + tên.
@@ -167,49 +166,52 @@ class MainActivity : Activity() {
             ).apply { setPadding(px(12), 0, 0, 0) })
         })
 
-        // Thẻ cài đặt: chỉ còn Progressive (các mục khác đã cố định).
+        // Thẻ cài đặt.
         val settings = card()
         settings.addView(text("Cài đặt vẽ", 16f, true))
         settings.addView(text("Cố định: Khung toàn bộ ảnh · Nét thủ công", 12f, false, muted).apply {
             setPadding(0, px(2), 0, px(8))
         })
-        val maxSwitch = Switch(this).apply {
-            text = "⚡ Chế độ MAX · Siêu chi tiết"
-            textSize = 14f
-            setTextColor(ink)
-            isChecked = ImageStore.maxQuality(this@MainActivity)
-            setPadding(0, px(8), 0, px(8))
-        }
-        val ramLabel = text("RAM dành cho MAX", 13f, true).apply { setPadding(0, px(4), 0, px(4)) }
-        val ramSpinner = Spinner(this)
         val ramChoices = ImageStore.availableRamChoices(this)
-        val ramAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, ramChoices.map { "$it MB" }).also {
-            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        val ramTitle = text("Giới hạn RAM cho MAX", 13f, true).apply {
+            visibility = if (ImageStore.maxQuality(this@MainActivity)) View.VISIBLE else View.GONE
+            setPadding(0, px(6), 0, px(2))
         }
-        ramSpinner.adapter = ramAdapter
-        val currentRam = ImageStore.maxRamMb(this)
-        ramSpinner.setSelection(ramChoices.indexOfLast { it <= currentRam }.coerceAtLeast(0))
-        fun updateMaxVisibility(enabled: Boolean) {
-            ramLabel.visibility = if (enabled) View.VISIBLE else View.GONE
-            ramSpinner.visibility = if (enabled) View.VISIBLE else View.GONE
+        val ramSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item,
+                ramChoices.map { "$it MB" }).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            val selected = ramChoices.indexOf(ImageStore.maxRamMb(this@MainActivity)).coerceAtLeast(0)
+            setSelection(selected)
+            visibility = if (ImageStore.maxQuality(this@MainActivity)) View.VISIBLE else View.GONE
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position in ramChoices.indices) {
+                        ImageStore.setMaxRamMb(this@MainActivity, ramChoices[position])
+                        if (ImageStore.maxQuality(this@MainActivity)) refreshPreview()
+                    }
+                }
+            }
         }
-        updateMaxVisibility(maxSwitch.isChecked)
-        maxSwitch.setOnCheckedChangeListener { _, enabled ->
-            ImageStore.setMaxQuality(this, enabled)
-            updateMaxVisibility(enabled)
-            refreshPreview()
+        val ramHint = text("Ứng dụng tự giới hạn lựa chọn theo bộ nhớ heap để giảm nguy cơ hết RAM.", 11f, false, muted).apply {
+            visibility = if (ImageStore.maxQuality(this@MainActivity)) View.VISIBLE else View.GONE
         }
-        ramSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                ImageStore.setMaxRamMb(this@MainActivity, ramChoices[position])
-                if (maxSwitch.isChecked) refreshPreview()
+        val maxSwitch = Switch(this).apply {
+            text = "Chế độ MAX – tăng chi tiết và độ chính xác màu"
+            isChecked = ImageStore.maxQuality(this@MainActivity)
+            setTextColor(ink)
+            setOnCheckedChangeListener { _, checked ->
+                ImageStore.setMaxQuality(this@MainActivity, checked)
+                ramTitle.visibility = if (checked) View.VISIBLE else View.GONE
+                ramSpinner.visibility = if (checked) View.VISIBLE else View.GONE
+                ramHint.visibility = if (checked) View.VISIBLE else View.GONE
+                refreshPreview()
             }
         }
         settings.addView(maxSwitch)
-        settings.addView(ramLabel)
+        settings.addView(ramTitle)
         settings.addView(ramSpinner)
-        settings.addView(text("MAX tăng độ phân giải lưới và số màu; RAM cao hơn có thể tạo nhiều chi tiết hơn nhưng xử lý lâu hơn. Hệ thống tự giới hạn theo bộ nhớ ứng dụng.", 11f, false, muted))
+        settings.addView(ramHint)
         // Kiểu vẽ: ảnh thường hoặc vẽ nhân vật theo tab bộ phận (Áo / Quần / Đầu).
         settings.addView(text("Kiểu vẽ", 14f, true).apply { setPadding(0, px(4), 0, px(6)) })
         val kindRow = LinearLayout(this).apply {
@@ -261,9 +263,9 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
             })
         })
-        column.addView(settings)
+                column.addView(settings)
 
-                // Thẻ xem trước.
+        // Thẻ xem trước.
         val previewCard = card()
         previewCard.addView(text("Xem trước", 16f, true))
         preview = ImageView(this).apply {
@@ -365,9 +367,7 @@ class MainActivity : Activity() {
                     val cal = Calibration(ctx)
                     val c = cal.canvas()
                     val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
-                    val requestedRows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height())
-                    val rows = if (ImageStore.maxQuality(ctx) && requestedRows > 0)
-                        minOf(requestedRows, ImageStore.maxRowsForMax(ctx)) else requestedRows
+                    val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height())
                     val mode = ImageStore.bodyMode(ctx)
                     if (mode != 0) {
                         val kind = BodyKind.values()[mode - 1]
