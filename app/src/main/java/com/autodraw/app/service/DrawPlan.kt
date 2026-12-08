@@ -1,5 +1,6 @@
 package com.autodraw.app.service
 
+import android.content.Context
 import android.graphics.PointF
 import android.graphics.RectF
 import com.autodraw.app.config.Calibration
@@ -305,10 +306,16 @@ object DrawPlan {
         return steps
     }
 
-    /** Ước lượng thô thời gian chạy (ms): thời lượng từng bước + ~80ms trễ mỗi bước. */
-    fun estimateMs(steps: List<Step>): Long = steps.sumOf {
+    /** Hệ số thời gian nét đã học từ các thao tác vẽ thực tế trên thiết bị này. */
+    fun strokeTimeScale(context: Context): Float = context.applicationContext
+        .getSharedPreferences("draw_timing", Context.MODE_PRIVATE)
+        .getFloat("stroke_scale", 1f)
+        .coerceIn(0.5f, 3f)
+
+    /** Ước lượng theo đúng hàng đợi GestureRunner; chỉ thời lượng nét được hiệu chuẩn theo thiết bị. */
+    fun estimateMs(steps: List<Step>, strokeScale: Float = 1f): Long = steps.sumOf {
         when (it) {
-            is Step.Stroke -> it.durationMs
+            is Step.Stroke -> if (it.seg != null) (it.durationMs * strokeScale.coerceIn(0.5f, 3f)).toLong() else it.durationMs
             is Step.Wait -> it.ms
             is Step.Tap -> 40L
             is Step.CheckColor -> 700L
