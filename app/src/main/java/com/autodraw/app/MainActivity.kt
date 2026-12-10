@@ -25,6 +25,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Screen
+import com.autodraw.app.image.ImageFilters
 import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
 import com.autodraw.app.service.AutoDrawService
@@ -206,6 +207,28 @@ class MainActivity : Activity() {
         settings.addView(kindNote)
         styleKindBtns()
 
+        settings.addView(text("Bộ lọc ảnh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
+        settings.addView(text("Áp dụng đồng nhất cho ảnh xem trước và ảnh dùng để vẽ.", 11f, false, muted))
+        val filterSpinner = Spinner(this).apply {
+            val adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                ImageFilters.PRESET_NAMES.toList()
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            this.adapter = adapter
+            setSelection(ImageStore.filterMode(this@MainActivity))
+        }
+        settings.addView(filterSpinner)
+        filterSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (ImageStore.filterMode(this@MainActivity) != position) {
+                    ImageStore.setFilterMode(this@MainActivity, position)
+                    refreshPreview()
+                }
+            }
+        }
+
         // MAX chỉ bật khi người dùng chủ động chọn; phần chọn RAM chỉ hiện khi MAX bật.
         val maxSwitch = Switch(this).apply {
             text = "Bật chế độ MAX (chi tiết và màu chính xác hơn)"
@@ -221,7 +244,12 @@ class MainActivity : Activity() {
             layoutParams = lp(4)
         }
         ramBox.addView(text("Giới hạn RAM cho MAX", 13f, true))
-        ramBox.addView(text("Chọn mức an toàn theo bộ nhớ ứng dụng trên thiết bị.", 11f, false, muted))
+        val physicalRam = ImageStore.physicalRamMb(this)
+        ramBox.addView(text(
+            if (physicalRam > 0L) "RAM vật lý: $physicalRam MB. Mức chọn bị giới hạn theo RAM trống và heap còn lại."
+            else "Không đọc được RAM vật lý; MAX bị giới hạn ở mức an toàn tối thiểu.",
+            11f, false, muted
+        ))
         val ramChoices = ImageStore.availableRamChoices(this)
         val ramSpinner = Spinner(this).apply {
             val adapter = ArrayAdapter(
@@ -236,12 +264,18 @@ class MainActivity : Activity() {
         settings.addView(ramBox)
         ramBox.visibility = if (ImageStore.maxQuality(this)) View.VISIBLE else View.GONE
 
+        var progressiveBarForRam: SeekBar? = null
         ramSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val selectedMb = ramChoices[position]
                 if (ImageStore.maxRamMb(this@MainActivity) != selectedMb) {
                     ImageStore.setMaxRamMb(this@MainActivity, selectedMb)
+                    progressiveBarForRam?.let { bar ->
+                        bar.max = ImageStore.maxProgressive(this@MainActivity)
+                        bar.progress = ImageStore.progressive(this@MainActivity)
+                    }
+                    updateProgLabel()
                     refreshPreview()
                 }
             }
@@ -262,15 +296,16 @@ class MainActivity : Activity() {
                 }
 
                 override fun onStartTrackingTouch(sb: SeekBar) = Unit
-                override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
+                                override fun onStopTrackingTouch(sb: SeekBar) = refreshPreview()
             })
         }
         settings.addView(progressiveBar)
+        progressiveBarForRam = progressiveBar
         maxSwitch.setOnCheckedChangeListener { _, enabled ->
             ImageStore.setMaxQuality(this@MainActivity, enabled)
             ramBox.visibility = if (enabled) View.VISIBLE else View.GONE
             progressiveBar.max = ImageStore.maxProgressive(this@MainActivity)
-                                    progressiveBar.progress = ImageStore.progressive(this@MainActivity)
+            progressiveBar.progress = ImageStore.progressive(this@MainActivity)
             updateProgLabel()
             refreshPreview()
         }
@@ -378,14 +413,20 @@ class MainActivity : Activity() {
                     val cal = Calibration(ctx)
                     val c = cal.canvas()
                     val px = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
-                    val rows = ImagePlanner.effectiveRows(ImageStore.progressive(ctx), px.height(), ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx))
+                    val maxQuality = ImageStore.maxQuality(ctx)
+                    val safeRamMb = ImageStore.effectiveRamBudgetMb(ctx, ImageStore.maxRamMb(ctx))
+                    val ultraRowsAllowed = ImageStore.canUse2500Rows(ctx)
+                    val rows = ImagePlanner.effectiveRows(
+                        ImageStore.progressive(ctx), px.height(), maxQuality,
+                        safeRamMb, ultraRowsAllowed, px.width() / px.height()
+                    )
                     val mode = ImageStore.bodyMode(ctx)
                     if (mode != 0) {
                         val kind = BodyKind.values()[mode - 1]
                         val bs = BodyPlanner.Session(
                             bmp, cal, w, h, px, kind, ImageStore.detail(ctx), rows,
                             ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx),
-                            ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx)
+                            maxQuality, safeRamMb, ultraRowsAllowed
                         )
                         val (bplan, bsteps) = bs.stepsFor(0)
                         val bms = DrawPlan.estimateMs(bsteps, DrawPlan.strokeTimeScale(ctx)) * bs.count
@@ -409,7 +450,7 @@ class MainActivity : Activity() {
                     val ss = PartPlanner.Session(
                         bmp, cal, w, h, px, ImageStore.detail(ctx), ImageStore.fit(ctx), rows,
                         ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), ImageStore.parts(ctx),
-                        ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx)
+                        maxQuality, safeRamMb, ultraRowsAllowed
                     )
                     // Chỉ xử lý phần 1 để ước tính (các phần còn lại tương tự); xem phần khác khi bấm vào hình.
                     val (plan, steps) = ss.stepsFor(0)
@@ -520,8 +561,18 @@ class MainActivity : Activity() {
         } else {
             val (_, h) = Screen.realSize(this)
             val c = Calibration(this).canvas()
-            val eff = ImagePlanner.effectiveRows(lim, (c.bottom - c.top) * h, ImageStore.maxQuality(this), ImageStore.maxRamMb(this))
-            val rowLimit = if (ImageStore.maxQuality(this) && ImageStore.maxRamMb(this) > ImagePlanner.MAX_RAM_FOR_ULTRA_ROWS_MB) ImagePlanner.ULTRA_MAX_ROWS else ImagePlanner.MAX_ROWS
+            val maxQuality = ImageStore.maxQuality(this)
+            val safeRamMb = ImageStore.effectiveRamBudgetMb(this, ImageStore.maxRamMb(this))
+            val ultraRowsAllowed = ImageStore.canUse2500Rows(this)
+            val eff = ImagePlanner.effectiveRows(
+                lim, (c.bottom - c.top) * h, maxQuality,
+                safeRamMb, ultraRowsAllowed, c.width() / c.height()
+            )
+            val rowLimit = when {
+                !maxQuality -> ImagePlanner.NORMAL_MAX_ROWS
+                ultraRowsAllowed -> ImagePlanner.ULTRA_MAX_ROWS
+                else -> ImagePlanner.MAX_ROWS
+            }
             "Progressive: ${lim}p → vẽ $eff hàng" + (if (eff < lim) " (giới hạn $rowLimit hàng theo RAM / chiều cao khung)" else "")
         }
     }
