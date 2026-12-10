@@ -3,6 +3,9 @@ package com.autodraw.app.image
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import kotlin.math.roundToInt
 
 /**
@@ -10,6 +13,173 @@ import kotlin.math.roundToInt
  * gộp đốm nhỏ, nhận nền tối và đưa ảnh về lưới.
  */
 internal object ImageFilters {
+
+    /** Preset độc lập tái dựng các nhóm hiệu ứng màu/độ nét có tên trong tài nguyên Builda. */
+    internal val PRESET_NAMES = arrayOf(
+        "Ảnh gốc",
+        "Đen trắng",
+        "Sepia ấm",
+        "Tăng tương phản",
+        "Đảo màu",
+        "Khảm điểm ảnh",
+        "Làm nét",
+        "Dập nổi"
+    )
+
+    /** Áp dụng bộ lọc lên bitmap mới; bitmap nguồn không bị thay đổi. */
+    internal fun applyPreset(source: Bitmap, preset: Int): Bitmap {
+        if (preset !in 1 until PRESET_NAMES.size) return source
+        val filtered = when (preset) {
+            1 -> applyColorMatrix(source, floatArrayOf(
+                0.299f, 0.587f, 0.114f, 0f, 0f,
+                0.299f, 0.587f, 0.114f, 0f, 0f,
+                0.299f, 0.587f, 0.114f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            2 -> applyColorMatrix(source, floatArrayOf(
+                0.393f, 0.769f, 0.189f, 0f, 0f,
+                0.349f, 0.686f, 0.168f, 0f, 0f,
+                0.272f, 0.534f, 0.131f, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            3 -> applyColorMatrix(source, floatArrayOf(
+                1.20f, 0f, 0f, 0f, -25.5f,
+                0f, 1.20f, 0f, 0f, -25.5f,
+                0f, 0f, 1.20f, 0f, -25.5f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            4 -> applyColorMatrix(source, floatArrayOf(
+                -1f, 0f, 0f, 0f, 255f,
+                0f, -1f, 0f, 0f, 255f,
+                0f, 0f, -1f, 0f, 255f,
+                0f, 0f, 0f, 1f, 0f
+            ))
+            5 -> applyMosaic(source)
+            6 -> applyConvolution(source, emboss = false)
+            7 -> applyConvolution(source, emboss = true)
+            else -> source
+        }
+        if (filtered !== source) {
+            try {
+                restorePaperPixels(source, filtered)
+            } catch (error: Throwable) {
+                filtered.recycle()
+                throw error
+            }
+        }
+        return filtered
+    }
+
+    private fun applyColorMatrix(source: Bitmap, values: FloatArray): Bitmap {
+        val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        return try {
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(ColorMatrix(values))
+            }
+            Canvas(output).drawBitmap(source, 0f, 0f, paint)
+            output
+        } catch (error: Throwable) {
+            output.recycle()
+            throw error
+        }
+    }
+
+    /** Khảm màu theo các ô, tương tự nhóm Mosaic trong tài nguyên bộ lọc. */
+    private fun applyMosaic(source: Bitmap): Bitmap {
+        val smallWidth = (source.width / 18).coerceAtLeast(1)
+        val smallHeight = (source.height / 18).coerceAtLeast(1)
+        val small = Bitmap.createScaledBitmap(source, smallWidth, smallHeight, false)
+        return try {
+            Bitmap.createScaledBitmap(small, source.width, source.height, false)
+        } finally {
+            if (small !== source) small.recycle()
+        }
+    }
+
+    /** Kernel 3×3 kiểu sharpen/emboss, xử lý theo từng hàng để tránh mảng pixel cỡ toàn ảnh. */
+    private fun applyConvolution(source: Bitmap, emboss: Boolean): Bitmap {
+        val width = source.width
+        val height = source.height
+        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val top = IntArray(width)
+        val middle = IntArray(width)
+        val bottom = IntArray(width)
+        val row = IntArray(width)
+
+        return try {
+            for (y in 0 until height) {
+                val yTop = (y - 1).coerceAtLeast(0)
+                val yBottom = (y + 1).coerceAtMost(height - 1)
+                source.getPixels(top, 0, width, 0, yTop, width, 1)
+                source.getPixels(middle, 0, width, 0, y, width, 1)
+                source.getPixels(bottom, 0, width, 0, yBottom, width, 1)
+
+                for (x in 0 until width) {
+                    val xl = (x - 1).coerceAtLeast(0)
+                    val xr = (x + 1).coerceAtMost(width - 1)
+                    val center = middle[x]
+                    val alpha = Color.alpha(center)
+                    val red = convolutionChannel(top, middle, bottom, xl, x, xr, 16, emboss)
+                    val green = convolutionChannel(top, middle, bottom, xl, x, xr, 8, emboss)
+                    val blue = convolutionChannel(top, middle, bottom, xl, x, xr, 0, emboss)
+                    row[x] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+                }
+                output.setPixels(row, 0, width, 0, y, width, 1)
+            }
+            output
+        } catch (error: Throwable) {
+            output.recycle()
+            throw error
+        }
+    }
+
+    private fun convolutionChannel(
+        top: IntArray,
+        middle: IntArray,
+        bottom: IntArray,
+        left: Int,
+        center: Int,
+        right: Int,
+        shift: Int,
+        emboss: Boolean
+    ): Int {
+        val tl = (top[left] ushr shift) and 0xFF
+        val tc = (top[center] ushr shift) and 0xFF
+        val ml = (middle[left] ushr shift) and 0xFF
+        val mc = (middle[center] ushr shift) and 0xFF
+        val mr = (middle[right] ushr shift) and 0xFF
+        val bc = (bottom[center] ushr shift) and 0xFF
+        val br = (bottom[right] ushr shift) and 0xFF
+        val value = if (emboss) {
+            128 + (-2 * tl - tc - ml + mr + bc + 2 * br)
+        } else {
+            5 * mc - ml - mr - tc - bc
+        }
+        return value.coerceIn(0, 255)
+    }
+
+    /** Giữ màu giấy tím nhạt #FCF9FD để cơ chế bỏ nền của AutoDraw không bị bộ lọc phá vỡ. */
+    private fun restorePaperPixels(source: Bitmap, filtered: Bitmap) {
+        val width = source.width
+        val sourceRow = IntArray(width)
+        val filteredRow = IntArray(width)
+        for (y in 0 until source.height) {
+            source.getPixels(sourceRow, 0, width, 0, y, width, 1)
+            filtered.getPixels(filteredRow, 0, width, 0, y, width, 1)
+            var changed = false
+            for (x in 0 until width) {
+                val pixel = sourceRow[x]
+                val r = Color.red(pixel)
+                val g = Color.green(pixel)
+                val b = Color.blue(pixel)
+                if (r >= 225 && g >= 220 && b >= 225 && b >= r && r > g && b - g <= 24) {
+                    filteredRow[x] = pixel
+                    changed = true
+                }
+            }
+            if (changed) filtered.setPixels(filteredRow, 0, width, 0, y, width, 1)
+        }
+    }
 
     internal fun removeSpecks(
         label: IntArray,
@@ -144,7 +314,7 @@ internal object ImageFilters {
         val ws = FloatArray(side * side)
 
         for (dy in -rad..rad) for (dx in -rad..rad) {
-            ws[(dy + rad) * side + dx + rad] =
+                        ws[(dy + rad) * side + dx + rad] =
                 Math.exp(
                     (-(dx * dx + dy * dy) / (2.0 * sigS * sigS))
                 ).toFloat()
