@@ -93,7 +93,8 @@ object BodyPlanner {
         private val auto: Boolean,
         private val brushMax: Int,
         maxQuality: Boolean,
-        maxRamMb: Int = 512
+        maxRamMb: Int = 512,
+        ultraRowsAllowed: Boolean = false
     ) {
         val count: Int = kind.parts.size
         private val state = FloatArray(4) // H, S, V đang đặt trong HiPaint và số thứ tự loại bút, nối tiếp giữa các tab
@@ -110,7 +111,8 @@ object BodyPlanner {
                 ImagePlanner.FIT_WHOLE,
                 dark,
                 maxQuality,
-                maxRamMb
+                maxRamMb,
+                ultraRows = ultraRowsAllowed
             )
             composed.recycle()
         }
@@ -250,3 +252,4 @@ object BodyPlanner {
         )
     }
 }
+
