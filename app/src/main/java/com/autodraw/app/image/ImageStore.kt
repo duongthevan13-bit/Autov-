@@ -62,9 +62,12 @@ object ImageStore {
         false
     }
 
+    /** Đọc ảnh đã chọn và áp bộ lọc đang chọn (đồng nhất cho xem trước và ảnh dùng để vẽ). */
     fun load(ctx: Context): Bitmap? {
         val f = File(ctx.filesDir, FILE)
-        return if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+        if (!f.exists()) return null
+        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
+        return ImageFilters.applyPreset(bmp, filterMode(ctx))
     }
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("draw_settings", Context.MODE_PRIVATE)
@@ -162,6 +165,37 @@ object ImageStore {
         prefs(ctx).edit().putInt("subject_mode", v).apply()
         SubjectMask.mode = v
     }
+
+    /** Bộ lọc ảnh: 0 = ảnh gốc, còn lại theo ImageFilters.PRESET_NAMES. */
+    fun filterMode(ctx: Context): Int =
+        prefs(ctx).getInt("filter_mode", 0).coerceIn(0, ImageFilters.PRESET_NAMES.size - 1)
+
+    fun setFilterMode(ctx: Context, mode: Int) {
+        prefs(ctx).edit().putInt("filter_mode", mode.coerceIn(0, ImageFilters.PRESET_NAMES.size - 1)).apply()
+    }
+
+    /** RAM vật lý của máy (MB); 0 nếu không đọc được. */
+    fun physicalRamMb(ctx: Context): Long {
+        val am = ctx.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            ?: return 0L
+        val info = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return info.totalMem / (1024L * 1024L)
+    }
+
+    /** Ngân sách RAM thực dùng cho MAX: không vượt quá 65% heap còn trống. */
+    fun effectiveRamBudgetMb(ctx: Context, requestedMb: Int): Int {
+        val rt = Runtime.getRuntime()
+        val used = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+        val free = (rt.maxMemory() - used).coerceAtLeast(8L * 1024L * 1024L)
+        val safe = (free * 0.65).toLong()
+        val wanted = requestedMb.coerceAtLeast(16).toLong() * 1024L * 1024L
+        return (minOf(wanted, safe) / (1024L * 1024L)).toInt().coerceAtLeast(8)
+    }
+
+    /** Chỉ cho phép 2500 hàng khi MAX bật và RAM đã chọn vượt ngưỡng. */
+    fun canUse2500Rows(ctx: Context): Boolean =
+        maxQuality(ctx) && maxRamMb(ctx) > MAX_RAM_FOR_2500_MB
 
     /** MAX đã bỏ cơ chế chia ảnh thành nhiều mảnh; luôn xử lý toàn ảnh. */
     fun parts(ctx: Context): Int = 1
