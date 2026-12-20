@@ -163,6 +163,7 @@ object ImagePlanner {
         forceDark: Boolean? = null,
         maxQuality: Boolean = false,
         maxRamMb: Int = 64,
+        ultraRows: Boolean = maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB,
         smart: Int = ImageAnalyzer.level,
         subject: Int = SubjectMask.mode
     ): Plan {
@@ -172,7 +173,11 @@ object ImagePlanner {
         var targetGh: Int
 
         if (rows > 0) {
-            val rowLimit = if (maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB) ULTRA_MAX_ROWS else MAX_ROWS
+            val rowLimit = when {
+                !maxQuality -> NORMAL_MAX_ROWS
+                ultraRows -> ULTRA_MAX_ROWS
+                else -> MAX_ROWS
+            }
             targetGh = rows.coerceIn(8, rowLimit)
             targetGw = (targetGh * canvasAspect).roundToInt().coerceIn(8, 50000)
         } else {
@@ -329,7 +334,6 @@ object ImagePlanner {
         if (smartLevel >= ImageAnalyzer.ENHANCE) {
             ImageAnalyzer.enhance(r, g, b, gw, gh, paperPx)
         }
-        
         if (hq) {
             ImageFilters.sharpen(r, g, b, gw, gh, 0.5f)
             for (i in 0 until n) {
@@ -635,6 +639,7 @@ object ImagePlanner {
         else -> 48
     }
 
+    const val NORMAL_MAX_ROWS = 1200
     const val MAX_ROWS = 1800
     const val ULTRA_MAX_ROWS = 2500
     const val MAX_RAM_FOR_ULTRA_ROWS_MB = 200 * 1024
@@ -647,10 +652,16 @@ object ImagePlanner {
         progressive: Int,
         canvasHeightPx: Float,
         maxQuality: Boolean = false,
-        maxRamMb: Int = 64
+        maxRamMb: Int = 64,
+        ultraRows: Boolean = maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB,
+        canvasAspect: Float = 0f
     ): Int {
         if (progressive <= 0) return 0
-        val rowLimit = if (maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB) ULTRA_MAX_ROWS else MAX_ROWS
+        val rowLimit = when {
+            !maxQuality -> NORMAL_MAX_ROWS
+            ultraRows -> ULTRA_MAX_ROWS
+            else -> MAX_ROWS
+        }
         val canvasLimit = canvasHeightPx.toInt().coerceAtLeast(8)
         return minOf(progressive, rowLimit, canvasLimit).coerceAtLeast(8)
     }
