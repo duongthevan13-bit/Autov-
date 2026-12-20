@@ -25,9 +25,11 @@ import android.widget.TextView
 import android.widget.Toast
 import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Screen
+import com.autodraw.app.image.ImageAnalyzer
 import com.autodraw.app.image.ImageFilters
 import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
+import com.autodraw.app.image.SubjectMask
 import com.autodraw.app.service.AutoDrawService
 import com.autodraw.app.service.BodyKind
 import com.autodraw.app.service.BodyPlanner
@@ -58,6 +60,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ImageAnalyzer.load(this)
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
 
@@ -229,6 +232,50 @@ class MainActivity : Activity() {
             }
         }
 
+        settings.addView(text("Phân tích ảnh thông minh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
+        settings.addView(text("Tự cân sáng, tăng tương phản và vẽ viền đen cho nét rõ hơn.", 11f, false, muted))
+        val smartSpinner = Spinner(this).apply {
+            val adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                ImageAnalyzer.LEVEL_NAMES.toList()
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            this.adapter = adapter
+            setSelection(ImageStore.smart(this@MainActivity))
+        }
+        settings.addView(smartSpinner)
+        smartSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (ImageStore.smart(this@MainActivity) != position) {
+                    ImageStore.setSmart(this@MainActivity, position)
+                    refreshPreview()
+                }
+            }
+        }
+
+        settings.addView(text("Tách chủ thể (ML Kit, cần mạng lần đầu)", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
+        settings.addView(text("Nền được đơn giản hoá hoặc bỏ để chủ thể vẽ kỹ hơn. Lỗi mạng thì tự vẽ như thường.", 11f, false, muted))
+        val subjectSpinner = Spinner(this).apply {
+            val adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                SubjectMask.MODE_NAMES.toList()
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            this.adapter = adapter
+            setSelection(ImageStore.subject(this@MainActivity))
+        }
+        settings.addView(subjectSpinner)
+        subjectSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (ImageStore.subject(this@MainActivity) != position) {
+                    ImageStore.setSubject(this@MainActivity, position)
+                    refreshPreview()
+                }
+            }
+        }
+
         // MAX chỉ bật khi người dùng chủ động chọn; phần chọn RAM chỉ hiện khi MAX bật.
         val maxSwitch = Switch(this).apply {
             text = "Bật chế độ MAX (chi tiết và màu chính xác hơn)"
@@ -272,7 +319,7 @@ class MainActivity : Activity() {
                 if (ImageStore.maxRamMb(this@MainActivity) != selectedMb) {
                     ImageStore.setMaxRamMb(this@MainActivity, selectedMb)
                     progressiveBarForRam?.let { bar ->
-                        bar.max = ImageStore.maxProgressive(this@MainActivity)
+                                                bar.max = ImageStore.maxProgressive(this@MainActivity)
                         bar.progress = ImageStore.progressive(this@MainActivity)
                     }
                     updateProgLabel()
