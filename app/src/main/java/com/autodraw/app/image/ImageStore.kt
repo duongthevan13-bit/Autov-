@@ -145,6 +145,24 @@ object ImageStore {
         prefs(ctx).edit().putInt("max_ram_mb", safe).apply()
     }
 
+    /** Mức phân tích ảnh: 0 tắt, 1 làm rõ ảnh, 2 làm rõ + viền nét (mặc định). */
+    fun smart(ctx: Context): Int = prefs(ctx).getInt("smart_level", ImageAnalyzer.ENHANCE_OUTLINE).coerceIn(0, 2)
+
+    fun setSmart(ctx: Context, level: Int) {
+        val v = level.coerceIn(0, 2)
+        prefs(ctx).edit().putInt("smart_level", v).apply()
+        ImageAnalyzer.level = v
+    }
+
+    /** Tách chủ thể (ML Kit): 0 tắt, 1 đơn giản hoá nền, 2 bỏ nền. */
+    fun subject(ctx: Context): Int = prefs(ctx).getInt("subject_mode", SubjectMask.SIMPLIFY).coerceIn(0, 2)
+
+    fun setSubject(ctx: Context, mode: Int) {
+        val v = mode.coerceIn(0, 2)
+        prefs(ctx).edit().putInt("subject_mode", v).apply()
+        SubjectMask.mode = v
+    }
+
     /** MAX đã bỏ cơ chế chia ảnh thành nhiều mảnh; luôn xử lý toàn ảnh. */
     fun parts(ctx: Context): Int = 1
 }
