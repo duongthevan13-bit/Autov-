@@ -162,8 +162,11 @@ object ImagePlanner {
         fit: Int = FIT_WHOLE,
         forceDark: Boolean? = null,
         maxQuality: Boolean = false,
-        maxRamMb: Int = 64
+        maxRamMb: Int = 64,
+        smart: Int = ImageAnalyzer.level,
+        subject: Int = SubjectMask.mode
     ): Plan {
+        val smartLevel = smart.coerceIn(0, 2)
         val d = detail.coerceIn(0, 2)
         var targetGw: Int
         var targetGh: Int
@@ -313,6 +316,19 @@ object ImagePlanner {
                 }
             }
         }
+
+        // Tách chủ thể (cần mạng lần đầu); lỗi thì bỏ qua và vẽ như bình thường.
+        var noEdge: BooleanArray = paperPx
+        if (subject > 0) {
+            val sm = SubjectMask.gridMask(src, gw, gh, fit, darkPaper)
+            if (sm != null) {
+                noEdge = SubjectMask.apply(sm, r, g, b, gw, gh, subject, darkPaper, paperPx)
+            }
+        }
+
+        if (smartLevel >= ImageAnalyzer.ENHANCE) {
+            ImageAnalyzer.enhance(r, g, b, gw, gh, paperPx)
+        }
         
         if (hq) {
             ImageFilters.sharpen(r, g, b, gw, gh, 0.5f)
@@ -320,6 +336,14 @@ object ImagePlanner {
                 lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
             }
         }
+
+        for (i in 0 until n) {
+            lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
+        }
+        val edge: BooleanArray? =
+            if (smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper)
+                ImageAnalyzer.edgeMask(lum, gw, gh, noEdge)
+            else null
 
         val f0: FloatArray
         val f1: FloatArray
@@ -551,9 +575,12 @@ object ImagePlanner {
             }
         }
 
-        val planned = drawn.mapIndexed { j, cl ->
+        val baseColors = drawn.mapIndexed { j, cl ->
             PlannedColor(cl.rgb, cl.h, cl.s, cl.v, layerSegs[j])
         }
+        // Nét viền vẽ đè lên cuối cùng bằng màu đen để hình sắc nét.
+        val edgeSegs = if (edge != null) ImageAnalyzer.edgeSegs(edge, gw, gh) else emptyList()
+        val planned = if (edgeSegs.isEmpty()) baseColors else baseColors + ImageAnalyzer.outlineColor(edgeSegs)
 
         val paperById = clusters.associate { it.id to it.paper }
         val rgbById = clusters.associate { it.id to it.rgb }
@@ -565,6 +592,10 @@ object ImagePlanner {
             val id = smooth[i]
             outPx[i] = if (paperById[id] == true) paperCol
             else (rgbById[id] ?: Color.WHITE)
+        }
+
+        if (edge != null && edgeSegs.isNotEmpty()) {
+            for (i in 0 until n) if (edge[i]) outPx[i] = ImageAnalyzer.OUTLINE_RGB
         }
 
         small.setPixels(outPx, 0, gw, 0, 0, gw, gh)
