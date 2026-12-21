@@ -95,8 +95,16 @@ object ImagePlanner {
     val PAPER_PURPLE: Int = Color.rgb(252, 249, 253)
     const val PAPER_HEX = "#FCF9FD"
 
+    /**
+     * Bật thì màu tím rất nhạt kiểu #FCF9FD (và phần PNG trong suốt) được coi là giấy, không vẽ.
+     * Tắt thì mọi màu, kể cả trắng và tím nhạt, đều được vẽ. Người dùng bật bằng ô vuông trên màn hình chính.
+     */
+    @Volatile
+    var skipPaper: Boolean = false
+
+    /** Khoảng màu giấy hẹp (độ đậm 1–5%, sắc tím) để các vùng trắng hồng hoặc trắng xanh vẫn được vẽ. */
     fun isPaperPurple(h: Float, s: Float, v: Float): Boolean =
-        s in 0.003f..0.065f && v >= 0.88f && h in 240f..330f
+        s in 0.008f..0.055f && v >= 0.9f && h in 265f..310f
 
     const val MAX_COLORS = 128
     const val MAX_GRID_W = 1200
@@ -164,10 +172,13 @@ object ImagePlanner {
         maxQuality: Boolean = false,
         maxRamMb: Int = 64,
         ultraRows: Boolean = maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB,
+        paperSkip: Boolean = skipPaper,
         smart: Int = ImageAnalyzer.level,
         subject: Int = SubjectMask.mode
     ): Plan {
         val smartLevel = smart.coerceIn(0, 2)
+        // Bỏ nền tím và trong suốt chỉ có tác dụng khi đang chọn mức Bỏ nền.
+        val usePaper = paperSkip && subject == SubjectMask.REMOVE
         val d = detail.coerceIn(0, 2)
         var targetGw: Int
         var targetGh: Int
@@ -307,7 +318,7 @@ object ImagePlanner {
 
         val paperPx = BooleanArray(n)
 
-        if (!darkPaper) {
+        if (!darkPaper && usePaper) {
             val hv = FloatArray(3)
             for (i in 0 until n) {
                 Color.RGBToHSV(
@@ -329,13 +340,14 @@ object ImagePlanner {
             if (sm != null) {
                 noEdge = SubjectMask.apply(sm, r, g, b, gw, gh, subject, darkPaper, paperPx)
             }
-        }
+                    }
 
         if (smartLevel >= ImageAnalyzer.ENHANCE) {
             ImageAnalyzer.enhance(r, g, b, gw, gh, paperPx)
         }
+
         if (hq) {
-            ImageFilters.sharpen(r, g, b, gw, gh, 0.5f)
+            ImageFilters.sharpen(r, g, b, gw, gh, 0.45f)
             for (i in 0 until n) {
                 lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
             }
@@ -548,7 +560,7 @@ object ImagePlanner {
                 Cluster(
                     c, rgb, hsv[0], hsv[1], hsv[2], l,
                     if (darkPaper) hsv[2] <= 0.12f
-                    else isPaperPurple(hsv[0], hsv[1], hsv[2])
+                    else usePaper && isPaperPurple(hsv[0], hsv[1], hsv[2])
                 )
             }
         }
