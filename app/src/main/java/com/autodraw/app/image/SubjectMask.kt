@@ -20,7 +20,7 @@ object SubjectMask {
     const val SIMPLIFY = 1
     const val REMOVE = 2
 
-    val MODE_NAMES = arrayOf("Tắt", "Đơn giản hoá nền", "Bỏ nền")
+    val MODE_NAMES = arrayOf("Tắt", "Đơn giản hoá nền", "Bỏ nền (AI)")
 
     @Volatile
     var mode: Int = SIMPLIFY
@@ -85,11 +85,17 @@ object SubjectMask {
             )
         } else src
 
+        // Đặt ảnh lên nền trắng trước khi nhận diện để phần PNG trong suốt không bị hiểu thành màu đen.
+        val flat = Bitmap.createBitmap(small.width, small.height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(flat)
+        canvas.drawColor(Color.WHITE)
+        canvas.drawBitmap(small, 0f, 0f, null)
+
         val options = SubjectSegmenterOptions.Builder().enableForegroundConfidenceMask().build()
         val segmenter = SubjectSegmentation.getClient(options)
         return try {
             val out = Tasks.await(
-                segmenter.process(InputImage.fromBitmap(small, 0)),
+                segmenter.process(InputImage.fromBitmap(flat, 0)),
                 20, TimeUnit.SECONDS
             )
             val buf = out.foregroundConfidenceMask
@@ -97,12 +103,12 @@ object SubjectMask {
                 lastError = "Không có mặt nạ"
                 null
             } else {
-                val n = small.width * small.height
+                val n = flat.width * flat.height
                 val arr = FloatArray(n)
                 buf.rewind()
                 buf.get(arr, 0, min(n, buf.remaining()))
                 lastError = null
-                Result(key, small.width, small.height, arr)
+                Result(key, flat.width, flat.height, arr)
             }
         } catch (e: Exception) {
             lastError = e.message ?: e.javaClass.simpleName
@@ -136,7 +142,8 @@ object SubjectMask {
 
     /**
      * Áp mặt nạ lên r, g, b tại chỗ. SIMPLIFY: làm mờ nền để gộp thành ít màu, ít nét.
-     * REMOVE: coi nền là giấy (không vẽ). Trả về mặt nạ các ô không được dò viền (nền + giấy).
+     * REMOVE: coi nền là giấy (không vẽ). Nền tím và PNG trong suốt chỉ được bỏ khi người dùng bật
+     * ô vuông màu tím (ImagePlanner.skipPaper); mặt nạ AI bỏ thêm phần nền nó nhận ra. Trả về mặt nạ các ô không được dò viền (nền + giấy).
      */
     fun apply(
         m: FloatArray,
