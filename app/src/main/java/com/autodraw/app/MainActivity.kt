@@ -15,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -153,24 +154,6 @@ class MainActivity : Activity() {
             }
             startActivityForResult(Intent.createChooser(i, "Chọn ảnh"), REQ_IMAGE)
         })
-        // Chú ý khi thêm ảnh: nền bỏ đi phải là màu tím rất nhạt.
-        column.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = shape(0xFFF3E5F5.toInt(), 12, 0xFFCE93D8.toInt())
-            setPadding(px(12), px(10), px(12), px(10))
-            layoutParams = lp(10)
-            addView(View(this@MainActivity).apply {
-                background = shape(ImagePlanner.PAPER_PURPLE, 6, 0xFF9C27B0.toInt())
-                layoutParams = LinearLayout.LayoutParams(px(36), px(36))
-            })
-            addView(text(
-                "⚠ Chú ý: phần nền muốn BỎ (không vẽ) phải là một màu phẳng tím rất nhạt, độ đậm 1–5% (ví dụ ${ImagePlanner.PAPER_HEX}). " +
-                    "Màu trắng giờ được VẼ như mọi màu khác. Ảnh PNG có phần trong suốt cũng được bỏ phần đó.",
-                12f, false, 0xFF4A148C.toInt()
-            ).apply { setPadding(px(12), 0, 0, 0) })
-        })
-
         // Thẻ cài đặt: chỉ còn Progressive (các mục khác đã cố định).
         val settings = card()
         settings.addView(text("Cài đặt vẽ", 16f, true))
@@ -255,7 +238,7 @@ class MainActivity : Activity() {
         }
 
         settings.addView(text("Tách chủ thể (ML Kit, cần mạng lần đầu)", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
-        settings.addView(text("Nền được đơn giản hoá hoặc bỏ để chủ thể vẽ kỹ hơn. Lỗi mạng thì tự vẽ như thường.", 11f, false, muted))
+        settings.addView(text("Bỏ nền = bỏ phần nền do AI nhận ra (cần mạng lần đầu). Chọn mức này sẽ hiện ô bật bỏ nền tím và PNG trong suốt. Lỗi mạng thì tự vẽ như thường.", 11f, false, muted))
         val subjectSpinner = Spinner(this).apply {
             val adapter = ArrayAdapter(
                 this@MainActivity,
@@ -266,9 +249,33 @@ class MainActivity : Activity() {
             setSelection(ImageStore.subject(this@MainActivity))
         }
         settings.addView(subjectSpinner)
+
+        // Chú ý nền tím: chỉ hiện khi chọn Bỏ nền.
+        val paperNote = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(0xFFF3E5F5.toInt(), 12, 0xFFCE93D8.toInt())
+            setPadding(px(12), px(10), px(12), px(10))
+            layoutParams = lp(10)
+            visibility = if (ImageStore.subject(this@MainActivity) == SubjectMask.REMOVE) View.VISIBLE else View.GONE
+            addView(CheckBox(this@MainActivity).apply {
+                isChecked = ImageStore.paperSkip(this@MainActivity)
+                setOnCheckedChangeListener { _, on ->
+                    ImageStore.setPaperSkip(this@MainActivity, on)
+                    refreshPreview()
+                }
+            })
+            addView(text(
+                "⚠ Bật ô vuông này thì nền màu tím rất nhạt (độ đậm 1–5%, ví dụ ${ImagePlanner.PAPER_HEX}) và phần trong suốt của PNG sẽ được BỎ, không vẽ. " +
+                    "Tắt thì mọi màu, kể cả trắng và tím nhạt, đều được vẽ.",
+                12f, false, 0xFF4A148C.toInt()
+            ).apply { setPadding(px(12), 0, 0, 0) })
+        }
+        settings.addView(paperNote)
         subjectSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                paperNote.visibility = if (position == SubjectMask.REMOVE) View.VISIBLE else View.GONE
                 if (ImageStore.subject(this@MainActivity) != position) {
                     ImageStore.setSubject(this@MainActivity, position)
                     refreshPreview()
@@ -316,10 +323,10 @@ class MainActivity : Activity() {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val selectedMb = ramChoices[position]
-                if (ImageStore.maxRamMb(this@MainActivity) != selectedMb) {
+                                if (ImageStore.maxRamMb(this@MainActivity) != selectedMb) {
                     ImageStore.setMaxRamMb(this@MainActivity, selectedMb)
                     progressiveBarForRam?.let { bar ->
-                                                bar.max = ImageStore.maxProgressive(this@MainActivity)
+                        bar.max = ImageStore.maxProgressive(this@MainActivity)
                         bar.progress = ImageStore.progressive(this@MainActivity)
                     }
                     updateProgLabel()
