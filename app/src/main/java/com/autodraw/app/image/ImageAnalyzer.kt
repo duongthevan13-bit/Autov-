@@ -14,7 +14,7 @@ import kotlin.math.sqrt
  * Phân tích và làm rõ ảnh trước khi gom màu, rồi dò nét viền để vẽ đè lên cuối cùng.
  * Mọi bước chạy trên lưới thô (gw x gh) của ImagePlanner nên nhẹ và chạy hoàn toàn offline.
  *
- *  - enhance(): kéo giãn mức sáng (auto-levels), sáng lại ảnh tối, tăng tương phản cục bộ, tăng nhẹ độ bão hoà.
+ *  - enhance(): sáng hơn, dịu tương phản, giảm bão hoà nhẹ và khử nhiễu vùng phẳng.
  *  - edgeMask(): dò cạnh Sobel, làm mảnh (non-max suppression), lọc hai ngưỡng (hysteresis), bỏ nét lẻ.
  *  - edgeSegs(): đổi mặt nạ cạnh thành các đoạn ngang để DrawPlan nối thành nét liền.
  */
@@ -32,20 +32,26 @@ object ImageAnalyzer {
     fun load(ctx: Context) {
         level = ImageStore.smart(ctx)
         SubjectMask.mode = ImageStore.subject(ctx)
+        ImagePlanner.skipPaper = ImageStore.paperSkip(ctx)
     }
 
-    /** Màu nét viền: đen hơi xanh, V thấp nên DrawPlan tự chọn bút viền. */
-    val OUTLINE_RGB: Int = Color.rgb(22, 22, 26)
+    /** Màu nét viền: xanh navy đậm như nét viền của ảnh gốc, V vẫn đủ thấp để DrawPlan chọn bút viền. */
+    val OUTLINE_RGB: Int = Color.rgb(50, 46, 78)
 
-    fun outlineColor(segs: List<ImagePlanner.Seg>): ImagePlanner.PlannedColor =
-        ImagePlanner.PlannedColor(OUTLINE_RGB, 240f, 0.15f, 0.10f, segs)
+    fun outlineColor(segs: List<ImagePlanner.Seg>): ImagePlanner.PlannedColor {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(OUTLINE_RGB, hsv)
+        return ImagePlanner.PlannedColor(OUTLINE_RGB, hsv[0], hsv[1], hsv[2], segs)
+    }
 
     // ------------------------------------------------------------------
     // Làm rõ ảnh
     // ------------------------------------------------------------------
 
     /**
-     * Làm rõ ảnh tại chỗ trên các mảng r, g, b (0..255). Điểm ảnh trong [skip] (giấy nền) giữ nguyên.
+     * Làm dịu và làm sáng ảnh tại chỗ trên các mảng r, g, b (0..255). Điểm ảnh trong [skip] (giấy nền) giữ nguyên.
+     * Mục tiêu là giống ảnh gốc: sáng hơn khoảng 15%, giảm tương phản 15%, giảm bão hoà 5%,
+     * khử nhiễu vùng phẳng thêm 25%, giữ nguyên cạnh.
      */
     fun enhance(
         r: FloatArray,
@@ -77,43 +83,50 @@ object ImageAnalyzer {
         val meanLum = lumSum / cnt / 255f
         val meanChroma = chromaSum / cnt / 255f
 
-        // Bảng tra: kéo giãn mức sáng (chỉ khi ảnh còn đủ độ rộng, tránh khuếch đại nhiễu) rồi gamma cho ảnh tối.
-        val gain = if (range in 40f..235f) min(255f / range, 1.6f) else 1f
+        // Kéo giãn nhẹ nếu ảnh bị xám, rồi gamma để sáng hơn (vùng tối được nâng nhiều hơn vùng sáng).
+        val gain = if (range in 40f..235f) min(255f / range, 1.25f) else 1f
         val base = if (gain > 1f) lo else 0f
-        val gamma = if (meanLum in 0.05f..0.33f) {
-            (ln(0.42f) / ln(meanLum)).coerceIn(0.7f, 1f)
-        } else 1f
-        val lut = FloatArray(256) { v ->
-            val s = ((v - base) * gain).coerceIn(0f, 255f)
-            if (gamma < 1f) 255f * (s / 255f).pow(gamma) else s
+        var gamma = 0.8f
+        if (meanLum in 0.05f..0.33f) {
+            gamma = min(gamma, (ln(0.42f) / ln(meanLum)).coerceIn(0.6f, 1f))
         }
-
-        // Tăng tương phản cục bộ: cộng phần chênh giữa độ sáng và độ sáng trung bình vùng xung quanh.
-        val lum = FloatArray(n)
+        val lut = FloatArray(256) { v ->
+            var s = ((v - base) * gain).coerceIn(0f, 255f)
+            s = 255f * (s / 255f).pow(gamma)
+            // Giảm tương phản 15%: nâng vùng tối lên gần xám giữa, không làm xám vùng trắng.
+            if (s < 128f) s += (128f - s) * 0.15f
+            s
+        }
         for (i in 0 until n) {
             if (skip[i]) continue
             r[i] = lut[r[i].roundToInt().coerceIn(0, 255)]
             g[i] = lut[g[i].roundToInt().coerceIn(0, 255)]
             b[i] = lut[b[i].roundToInt().coerceIn(0, 255)]
         }
+
+        // Khử nhiễu thêm: chỉ trộn với điểm lân cận ở vùng phẳng, vùng có cạnh giữ nguyên.
+        val lum = FloatArray(n)
         for (i in 0 until n) lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
-
-        val blur = boxBlur(lum, w, h, max(6, w / 18))
-        val amt = 0.35f
-        val satK = when {
-            meanChroma < 0.04f -> 1f // ảnh đen trắng: không thêm màu
-            meanChroma < 0.12f -> 1.25f
-            meanChroma < 0.25f -> 1.15f
-            else -> 1.05f
-        }
-
+        val blur = boxBlur(lum, w, h, 1)
         for (i in 0 until n) {
             if (skip[i]) continue
-            val delta = (amt * (lum[i] - blur[i])).coerceIn(-35f, 35f)
-            val gray = lum[i] + delta
-            r[i] = (gray + (r[i] + delta - gray) * satK).coerceIn(0f, 255f)
-            g[i] = (gray + (g[i] + delta - gray) * satK).coerceIn(0f, 255f)
-            b[i] = (gray + (b[i] + delta - gray) * satK).coerceIn(0f, 255f)
+            val d = blur[i] - lum[i]
+            if (abs(d) < 14f) {
+                val shift = d * 0.25f
+                r[i] += shift
+                g[i] += shift
+                b[i] += shift
+            }
+        }
+
+        // Giảm bão hoà 5% (ảnh đen trắng thì giữ nguyên).
+        val satK = if (meanChroma < 0.04f) 1f else 0.95f
+        for (i in 0 until n) {
+            if (skip[i]) continue
+            val gray = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
+            r[i] = (gray + (r[i] - gray) * satK).coerceIn(0f, 255f)
+            g[i] = (gray + (g[i] - gray) * satK).coerceIn(0f, 255f)
+            b[i] = (gray + (b[i] - gray) * satK).coerceIn(0f, 255f)
         }
     }
 
@@ -216,7 +229,7 @@ object ImageAnalyzer {
                 }
             }
         }
-        if (maxMag < 90f) return null
+        if (maxMag < 130f) return null
 
         // Ngưỡng theo phân bố độ mạnh cạnh; nếu quá nhiều cạnh (ảnh nhiều hoạ tiết) thì nâng ngưỡng.
         val bins = IntArray(256)
@@ -229,7 +242,7 @@ object ImageAnalyzer {
         }
         if (nz == 0) return null
 
-        var pct = 0.90f
+        var pct = 0.95f
         var result: BooleanArray? = null
         for (attempt in 0 until 3) {
             val target = (nz * pct).toInt()
@@ -240,14 +253,14 @@ object ImageAnalyzer {
                 if (acc > target) break
                 bi++
             }
-            val hiT = max(bi / 255f * maxMag, 90f)
-            val loT = max(hiT * 0.45f, 40f)
+            val hiT = max(bi / 255f * maxMag, 140f)
+            val loT = max(hiT * 0.5f, 70f)
             val mask = hysteresis(nms, w, h, hiT, loT, paper)
-            removeSmall(mask, w, h, max(5, w / 45))
+            removeSmall(mask, w, h, max(8, w / 30))
             result = mask
             var edgeCount = 0
             for (i in 0 until n) if (mask[i]) edgeCount++
-            if (edgeCount <= n * 0.09f) break
+            if (edgeCount <= n * 0.05f) break
             pct = min(pct + 0.04f, 0.98f)
         }
         return result
