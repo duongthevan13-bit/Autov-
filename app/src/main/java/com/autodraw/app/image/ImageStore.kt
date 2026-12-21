@@ -148,6 +148,14 @@ object ImageStore {
         prefs(ctx).edit().putInt("max_ram_mb", safe).apply()
     }
 
+    /** Ô vuông trên màn hình chính: bật thì nền tím #FCF9FD và PNG trong suốt được bỏ (không vẽ). */
+    fun paperSkip(ctx: Context): Boolean = prefs(ctx).getBoolean("paper_skip", false)
+
+    fun setPaperSkip(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean("paper_skip", on).apply()
+        ImagePlanner.skipPaper = on
+    }
+
     /** Mức phân tích ảnh: 0 tắt, 1 làm rõ ảnh, 2 làm rõ + viền nét (mặc định). */
     fun smart(ctx: Context): Int = prefs(ctx).getInt("smart_level", ImageAnalyzer.ENHANCE_OUTLINE).coerceIn(0, 2)
 
