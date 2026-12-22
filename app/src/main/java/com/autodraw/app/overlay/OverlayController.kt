@@ -369,8 +369,8 @@ class OverlayController(
             if (want != lp.flags) {
                 lp.flags = want
                 try { wm.updateViewLayout(p, lp) } catch (_: IllegalArgumentException) { }
-                                            }
-        }
+            }
+                    }
         if (running) showStopBar() else hideStopBar()
     }
         private fun showStopBar() {
@@ -513,11 +513,6 @@ class OverlayController(
     /** Phân tích ảnh 2D, cắt theo vùng từng bộ phận và vẽ dần từng tab (chuyển tab giữa các phần). */
     private fun runBody() {
         val kind = BodyKind.values()[ImageStore.bodyMode(service) - 1]
-        val bmp = ImageStore.load(service)
-        if (bmp == null) {
-            toast("Chưa chọn ảnh: mở app, bấm \"3. Chọn ảnh\"")
-            return
-        }
         toast("Đang phân tích ảnh (${kind.label})…")
         val (w, h) = screenSize()
         val c = cal.canvas()
@@ -532,13 +527,20 @@ class OverlayController(
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height(), maxQ, maxRamMb)
-                val session = BodyPlanner.Session(bmp, cal, w, h, px, kind, detail, rows, auto, brushMax, maxQ, maxRamMb)
+                val session = BodyPlanner.Session(
+                    { i -> ImageStore.load(service, ImageStore.partName(kind.name, i)) },
+                    { i -> ImageStore.has(service, ImageStore.partName(kind.name, i)) },
+                    cal, w, h, px, kind, auto, brushMax, detail, rows, maxQ, maxRamMb
+                )
+                if (session.count == 0) {
+                    ui.post { building = false; toast("Chưa chọn ảnh cho bộ phận nào của ${kind.label}") }
+                    return@Thread
+                }
                 val (_, steps) = session.stepsFor(0)
                 ui.post {
                     building = false
                     if (panel == null) return@post
-                    val minutes = Math.round(DrawPlan.estimateMs(steps, DrawPlan.strokeTimeScale(service)) * session.count / 60000.0).coerceAtLeast(1L)
-                    toast("${kind.label}: ${session.count} tab, khoảng $minutes phút")
+                    toast("${kind.label}: ${session.filled.size} bộ phận có ảnh")
                     runner.partProvider = { index, deliver ->
                         Thread {
                             try {
