@@ -163,6 +163,14 @@ object ImageStore {
     }
 
     /** Mức phân tích ảnh: 0 tắt, 1 làm rõ ảnh, 2 làm rõ + viền nét (mặc định). */
+    fun pixelGrid(ctx: Context): Int = prefs(ctx).getInt("pixel_grid", 0)
+
+    fun setPixelGrid(ctx: Context, n: Int) {
+        prefs(ctx).edit().putInt("pixel_grid", n).apply()
+        ImagePlanner.pixelGrid = n
+    }
+
+    /** Mức phân tích ảnh: 0 tắt, 1 làm rõ ảnh, 2 làm rõ + viền nét (mặc định). */
     fun smart(ctx: Context): Int = prefs(ctx).getInt("smart_level", ImageAnalyzer.ENHANCE_OUTLINE).coerceIn(0, 2)
 
     fun setSmart(ctx: Context, level: Int) {
