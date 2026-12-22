@@ -82,45 +82,44 @@ private fun cap(
 object BodyPlanner {
 
     class Session(
-        bmp: Bitmap,
+        /** Ảnh của bộ phận thứ i; null = không có ảnh, bỏ qua. */
+        private val image: (Int) -> Bitmap?,
+        has: (Int) -> Boolean,
         private val cal: Calibration,
         private val w: Int,
         private val h: Int,
         private val canvas: RectF,
         val kind: BodyKind,
-        detail: Int,
-        gridRows: Int,
         private val auto: Boolean,
         private val brushMax: Int,
-        maxQuality: Boolean,
-        maxRamMb: Int = 512,
-        ultraRowsAllowed: Boolean = false
+        private val detail: Int,
+        private val gridRows: Int,
+        private val maxQuality: Boolean,
+        private val maxRamMb: Int = 512,
+        private val ultraRowsAllowed: Boolean = false
     ) {
-        val count: Int = kind.parts.size
+        /** Các tab có ảnh. */
+        val filled: List<Int> = kind.parts.indices.filter(has)
+        /** Chỉ đi tới tab cuối cùng có ảnh. */
+        val count: Int = (filled.lastOrNull() ?: -1) + 1
         private val state = FloatArray(4) // H, S, V đang đặt trong HiPaint và số thứ tự loại bút, nối tiếp giữa các tab
-        private val plan: ImagePlanner.Plan
 
-        init {
+        private fun planFor(i: Int): ImagePlanner.Plan? {
+            val bmp = image(i) ?: return null
             val aspect = canvas.width() / canvas.height()
-            val (composed, dark) = compose(bmp, kind.box, aspect)
-            plan = ImagePlanner.plan(
-                composed,
-                aspect,
-                detail,
-                gridRows,
-                ImagePlanner.FIT_WHOLE,
-                dark,
-                maxQuality,
-                maxRamMb,
-                ultraRows = ultraRowsAllowed
+            val (composed, dark) = compose(bmp, bounds(kind.parts[i], kind.box), aspect)
+            val plan = ImagePlanner.plan(
+                composed, aspect, detail, gridRows, ImagePlanner.FIT_WHOLE, dark,
+                maxQuality, maxRamMb, ultraRows = ultraRowsAllowed
             )
             composed.recycle()
+            return plan
         }
 
         /** Bước vẽ của tab [i]. Phải gọi lần lượt i = 0, 1, 2… vì màu H/S/V nối tiếp từ tab trước. */
-        fun stepsFor(i: Int): Pair<ImagePlanner.Plan, List<Step>> {
-            val part = kind.parts[i]
-            val clipped = clip(plan, part)
+        fun stepsFor(i: Int): Pair<ImagePlanner.Plan?, List<Step>> {
+            val plan = planFor(i)
+            val clipped = plan?.let { clip(it, kind.parts[i]) }
             val steps = ArrayList<Step>()
             if (i > 0) steps.addAll(nextTabSteps(i))
             steps.add(Step.Part(i))
@@ -135,6 +134,21 @@ object BodyPlanner {
             val fallbackX = min(p.x * w + (190f * w / REF_W) * index, w * 0.9f)
             return listOf(Step.Wait(500), Step.NextTab(p.y * h, fallbackX), Step.Wait(900))
         }
+    }
+
+    /** Khung bao vùng của bộ phận (dò theo lưới 200×200), giới hạn trong [limit]. */
+    private fun bounds(part: BodyPart, limit: RectF): RectF {
+        val r = RectF(1f, 1f, 0f, 0f)
+        for (yi in 0..200) for (xi in 0..200) {
+            val x = xi / 200f
+            val y = yi / 200f
+            if (part.inside(x, y)) {
+                r.left = min(r.left, x); r.top = min(r.top, y)
+                r.right = max(r.right, x); r.bottom = max(r.bottom, y)
+            }
+        }
+        // Đầu phủ cả canvas nên dùng khung mẫu.
+        return if (r.width() > 0.99f) limit else r
     }
 
     /** Giữ lại các ô của [plan] nằm trong vùng của [part]; null nếu bộ phận đó không có gì để vẽ. */
