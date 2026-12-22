@@ -39,16 +39,16 @@ enum class Target(
     PART_TAB("Tab", "Tab bộ phận đầu tiên (hàng tab trên canvas)", 104f, 212f, Group.TOOLS),
 
     // ----- Nhóm 2: bảng màu HSVA -----
-    HUE_MIN("H-", "Thanh H: đầu trái", 224f, 755f, Group.COLOR),
-    HUE_MAX("H+", "Thanh H: đầu phải", 534f, 755f, Group.COLOR),
-    SAT_MIN("S-", "Thanh S: đầu trái", 224f, 823f, Group.COLOR),
-    SAT_MAX("S+", "Thanh S: đầu phải", 534f, 823f, Group.COLOR),
-    VAL_MIN("V-", "Thanh V: đầu trái", 224f, 891f, Group.COLOR),
-    VAL_MAX("V+", "Thanh V: đầu phải", 534f, 891f, Group.COLOR),
-    ALPHA_MIN("A-", "Thanh A: đầu trái", 224f, 951f, Group.COLOR),
-    ALPHA_MAX("A+", "Thanh A: đầu phải", 534f, 951f, Group.COLOR),
+    HUE_MIN("H-", "Thanh H: đầu trái", 223.5f, 754.5f, Group.COLOR),
+    HUE_MAX("H+", "Thanh H: đầu phải", 531.5f, 754.5f, Group.COLOR),
+    SAT_MIN("S-", "Thanh S: đầu trái", 223.5f, 822.5f, Group.COLOR),
+    SAT_MAX("S+", "Thanh S: đầu phải", 531.5f, 822.5f, Group.COLOR),
+    VAL_MIN("V-", "Thanh V: đầu trái", 223.5f, 890.5f, Group.COLOR),
+    VAL_MAX("V+", "Thanh V: đầu phải", 531.5f, 890.5f, Group.COLOR),
+    ALPHA_MIN("A-", "Thanh A: đầu trái", 223.5f, 950.5f, Group.COLOR),
+    ALPHA_MAX("A+", "Thanh A: đầu phải", 535.5f, 950.5f, Group.COLOR),
     /** Ô xem trước màu trong bảng màu (để app đọc màu thật sau khi chỉnh). Hãy kéo dấu + vào giữa ô đó. */
-    COLOR_PREVIEW("Ô màu", "Ô xem trước màu (đặt vào giữa ô)", 360f, 650f, Group.COLOR),
+    COLOR_PREVIEW("Ô màu", "Ô xem trước màu: nửa PHẢI (màu mới) của ô vuông trên cùng bên trái bảng", 207.5f, 285.5f, Group.COLOR),
 
     // ----- Nhóm 3: lớp (dùng chung điểm "đóng bảng" với nhóm màu) -----
     /** Chip lớp 1 ở thanh dưới cùng. Chip n nằm cách nhau đều đặn; nút "+" luôn nằm ngay sau chip cuối. */
