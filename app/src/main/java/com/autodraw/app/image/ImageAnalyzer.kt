@@ -33,6 +33,7 @@ object ImageAnalyzer {
         level = ImageStore.smart(ctx)
         SubjectMask.mode = ImageStore.subject(ctx)
         ImagePlanner.skipPaper = ImageStore.paperSkip(ctx)
+        ImagePlanner.pixelGrid = ImageStore.pixelGrid(ctx)
     }
 
     /** Màu nét viền: xanh navy đậm như nét viền của ảnh gốc, V vẫn đủ thấp để DrawPlan chọn bút viền. */
