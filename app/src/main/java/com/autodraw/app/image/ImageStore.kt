@@ -19,7 +19,7 @@ object ImageStore {
     const val MAX_QUALITY_PROGRESSIVE = 2500
     const val MAX_RAM_FOR_2500_MB = 200 * 1024
 
-    fun save(ctx: Context, uri: Uri): Boolean = try {
+    fun save(ctx: Context, uri: Uri, name: String = FILE): Boolean = try {
         val cr = ctx.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -55,7 +55,8 @@ object ImageStore {
                 )
             }
             val out: Bitmap = bmp
-            File(ctx.filesDir, FILE).outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 100, it) }
+            val format = if (name.endsWith(".png")) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            File(ctx.filesDir, name).outputStream().use { out.compress(format, 100, it) }
             true
         }
     } catch (e: Exception) {
@@ -63,8 +64,13 @@ object ImageStore {
     }
 
     /** Đọc ảnh đã chọn và áp bộ lọc đang chọn (đồng nhất cho xem trước và ảnh dùng để vẽ). */
-    fun load(ctx: Context): Bitmap? {
-        val f = File(ctx.filesDir, FILE)
+    /** Ảnh riêng của từng bộ phận (PNG để giữ nền trong suốt). */
+    fun partName(kind: String, i: Int) = "part_${kind}_$i.png"
+    fun has(ctx: Context, name: String) = File(ctx.filesDir, name).exists()
+    fun delete(ctx: Context, name: String) { File(ctx.filesDir, name).delete() }
+
+    fun load(ctx: Context, name: String = FILE): Bitmap? {
+        val f = File(ctx.filesDir, name)
         if (!f.exists()) return null
         val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
         return ImageFilters.applyPreset(bmp, filterMode(ctx))
