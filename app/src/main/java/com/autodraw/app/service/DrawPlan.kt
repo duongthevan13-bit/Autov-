@@ -42,6 +42,9 @@ object DrawPlan {
      */
     private const val LINE_PEN = 0
     private const val FILL_PEN = 1
+    private const val PIXEL_PEN = 2 // bút thứ 3 trong game
+    /** Vị trí số 5 trên thanh cỡ cọ, tính theo tỉ lệ từ đầu trái sang đầu phải. */
+    private const val PIXEL_SIZE_F = 0.103f
 
     /** Màu tối (V ≤ ngưỡng này) là nét viền: vẽ bằng bút viền. */
     private const val OUTLINE_V = 0.32f
@@ -200,7 +203,7 @@ object DrawPlan {
         fun diaOf(f: Float) = BRUSH_MIN_PX + f * (maxPx - BRUSH_MIN_PX)
 
         // Cỡ cọ nhỏ: vừa một hàng, dư 10% để các hàng liền kề không hở. Cỡ cọ to: phủ k hàng một nét.
-        val fineF = fracOf(cellH * 1.1f)
+                val fineF = fracOf(cellH * 1.1f)
         val fineD = diaOf(fineF)
         val k = min(((gh / 32).coerceIn(2, 5)), floor(maxPx / cellH).toInt())
         val thickF = fracOf(k * cellH)
@@ -278,6 +281,24 @@ object DrawPlan {
                     setSize(fracOf(max(cellW, cellH) * LINE_WIDTH_CELLS))
                 }
                 steps.addAll(lineSteps(c, canvas, cellW, cellH))
+                continue
+            }
+
+            if (ImagePlanner.pixelGrid > 0) {
+                if (penMode != PIXEL_PEN) {
+                    selectPen(PIXEL_PEN)
+                    penMode = PIXEL_PEN
+                    setSize(PIXEL_SIZE_F)
+                }
+                // Đi qua tâm các ô: một ô là một chấm, các ô liền nhau là một đường kéo.
+                for (sg in c.segs) {
+                    val y = canvas.top + (sg.row + 0.5f) * cellH
+                    val a = canvas.left + (sg.x0 + 0.5f) * cellW
+                    val len = max((sg.x1 - sg.x0) * cellW, 1f)
+                    val n = ceil(len / 30f).toInt().coerceAtLeast(1)
+                    val pts = (0..n).map { PointF(a + len * it / n, y) }
+                    steps.add(Step.Stroke(pts, (60 + len * 0.9f).toLong(), sg, c.rgb))
+                }
                 continue
             }
 
