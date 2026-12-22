@@ -106,6 +106,9 @@ object ImagePlanner {
     fun isPaperPurple(h: Float, s: Float, v: Float): Boolean =
         s in 0.008f..0.055f && v >= 0.9f && h in 265f..310f
 
+    /** Khoảng cách Lab dưới mức này thì hai cụm màu được gộp làm một. */
+    const val MERGE_LAB_DIST = 6.5f
+
     const val MAX_COLORS = 128
     const val MAX_GRID_W = 1200
 
@@ -144,12 +147,18 @@ object ImagePlanner {
 
     class Seg(val row: Int, val x0: Int, val x1: Int)
 
+    /** Một nét cong liền mạch: dãy x0,y0,x1,y1,... theo ô lưới (tâm ô = x + 0.5). */
+    class Line(val xy: FloatArray)
+
     class PlannedColor(
         val rgb: Int,
         val h: Float,
         val s: Float,
         val v: Float,
-        val segs: List<Seg>
+        val segs: List<Seg>,
+        /** Nét viền dạng đường cong; chỉ có ở màu viền ([isOutline]). */
+        val lines: List<Line> = emptyList(),
+        val isOutline: Boolean = false
     )
 
     class Plan(
@@ -159,7 +168,7 @@ object ImagePlanner {
         val preview: Bitmap
     ) {
         val strokeCount: Int
-            get() = colors.sumOf { it.segs.size }
+            get() = colors.sumOf { if (it.isOutline) it.lines.size else it.segs.size }
     }
 
     fun plan(
@@ -339,7 +348,7 @@ object ImagePlanner {
             val sm = SubjectMask.gridMask(src, gw, gh, fit, darkPaper)
             if (sm != null) {
                 noEdge = SubjectMask.apply(sm, r, g, b, gw, gh, subject, darkPaper, paperPx)
-            }
+                            }
                     }
 
         if (smartLevel >= ImageAnalyzer.ENHANCE) {
@@ -495,6 +504,9 @@ object ImagePlanner {
             if (paperPx[i]) label[i] = k else assignOne(i)
         }
 
+        // Gộp các màu gần nhau để nền chuyển sắc không bị chia dải, vùng tô đều và sạch hơn.
+        PaletteTools.mergeClose(label, k, c0, c1, c2, MERGE_LAB_DIST)
+
         val cr = FloatArray(k)
         val cg = FloatArray(k)
         val cb = FloatArray(k)
@@ -596,7 +608,10 @@ object ImagePlanner {
         }
         // Nét viền vẽ đè lên cuối cùng bằng màu đen để hình sắc nét.
         val edgeSegs = if (edge != null) ImageAnalyzer.edgeSegs(edge, gw, gh) else emptyList()
-        val planned = if (edgeSegs.isEmpty()) baseColors else baseColors + ImageAnalyzer.outlineColor(edgeSegs)
+        // Viền được dò thành đường cong liền mạch thay vì các đoạn ngang rời rạc.
+        val edgeLines = if (edge != null && edgeSegs.isNotEmpty()) LineTracer.trace(edge, gw, gh) else emptyList()
+        val planned = if (edgeSegs.isEmpty()) baseColors
+        else baseColors + ImageAnalyzer.outlineColor(edgeSegs, edgeLines)
 
         val paperById = clusters.associate { it.id to it.paper }
         val rgbById = clusters.associate { it.id to it.rgb }
