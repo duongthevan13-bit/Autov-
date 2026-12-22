@@ -38,10 +38,13 @@ object ImageAnalyzer {
     /** Màu nét viền: xanh navy đậm như nét viền của ảnh gốc, V vẫn đủ thấp để DrawPlan chọn bút viền. */
     val OUTLINE_RGB: Int = Color.rgb(50, 46, 78)
 
-    fun outlineColor(segs: List<ImagePlanner.Seg>): ImagePlanner.PlannedColor {
+    fun outlineColor(
+        segs: List<ImagePlanner.Seg>,
+        lines: List<ImagePlanner.Line> = emptyList()
+    ): ImagePlanner.PlannedColor {
         val hsv = FloatArray(3)
         Color.colorToHSV(OUTLINE_RGB, hsv)
-        return ImagePlanner.PlannedColor(OUTLINE_RGB, hsv[0], hsv[1], hsv[2], segs)
+        return ImagePlanner.PlannedColor(OUTLINE_RGB, hsv[0], hsv[1], hsv[2], segs, lines, true)
     }
 
     // ------------------------------------------------------------------
@@ -86,15 +89,14 @@ object ImageAnalyzer {
         // Kéo giãn nhẹ nếu ảnh bị xám, rồi gamma để sáng hơn (vùng tối được nâng nhiều hơn vùng sáng).
         val gain = if (range in 40f..235f) min(255f / range, 1.25f) else 1f
         val base = if (gain > 1f) lo else 0f
-        var gamma = 0.8f
+        var gamma = 0.9f
         if (meanLum in 0.05f..0.33f) {
             gamma = min(gamma, (ln(0.42f) / ln(meanLum)).coerceIn(0.6f, 1f))
         }
         val lut = FloatArray(256) { v ->
             var s = ((v - base) * gain).coerceIn(0f, 255f)
             s = 255f * (s / 255f).pow(gamma)
-            // Giảm tương phản 15%: nâng vùng tối lên gần xám giữa, không làm xám vùng trắng.
-            if (s < 128f) s += (128f - s) * 0.15f
+            // Giữ nguyên tương phản để vùng tối/bóng đổ không bị nhạt đi.
             s
         }
         for (i in 0 until n) {
@@ -119,8 +121,8 @@ object ImageAnalyzer {
             }
         }
 
-        // Giảm bão hoà 5% (ảnh đen trắng thì giữ nguyên).
-        val satK = if (meanChroma < 0.04f) 1f else 0.95f
+        // Tăng bão hoà nhẹ 4% để màu pastel trong trẻo, không bị xám (ảnh đen trắng thì giữ nguyên).
+        val satK = if (meanChroma < 0.04f) 1f else 1.04f
         for (i in 0 until n) {
             if (skip[i]) continue
             val gray = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
@@ -229,7 +231,7 @@ object ImageAnalyzer {
                 }
             }
         }
-        if (maxMag < 130f) return null
+        if (maxMag < 100f) return null
 
         // Ngưỡng theo phân bố độ mạnh cạnh; nếu quá nhiều cạnh (ảnh nhiều hoạ tiết) thì nâng ngưỡng.
         val bins = IntArray(256)
@@ -253,10 +255,12 @@ object ImageAnalyzer {
                 if (acc > target) break
                 bi++
             }
-            val hiT = max(bi / 255f * maxMag, 140f)
-            val loT = max(hiT * 0.5f, 70f)
+            val hiT = max(bi / 255f * maxMag, 110f)
+            val loT = max(hiT * 0.5f, 55f)
             val mask = hysteresis(nms, w, h, hiT, loT, paper)
-            removeSmall(mask, w, h, max(8, w / 30))
+            // Chỉ giữ cạnh có một bên đủ tối (nét viền thật); ranh giới giữa hai mảng pastel sáng không thành viền.
+            keepDarkEdges(mask, lum, w, h, 175f)
+            removeSmall(mask, w, h, max(5, w / 48))
             result = mask
             var edgeCount = 0
             for (i in 0 until n) if (mask[i]) edgeCount++
@@ -305,6 +309,26 @@ object ImageAnalyzer {
             }
         }
         return mask
+    }
+
+    private fun keepDarkEdges(mask: BooleanArray, lum: FloatArray, w: Int, h: Int, thr: Float) {
+        val drop = ArrayList<Int>()
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val i = y * w + x
+                if (!mask[i]) continue
+                var mn = Float.MAX_VALUE
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+                    val l = lum[ny * w + nx]
+                    if (l < mn) mn = l
+                }
+                if (mn > thr) drop.add(i)
+            }
+        }
+        for (i in drop) mask[i] = false
     }
 
     /** Xoá các cụm cạnh nhỏ (nhiễu) có ít hơn [minSize] điểm, nối theo 8 hướng. */
