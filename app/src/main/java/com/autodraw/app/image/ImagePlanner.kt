@@ -102,6 +102,9 @@ object ImagePlanner {
     @Volatile
     var skipPaper: Boolean = false
 
+    /** Vẽ pixel: số ô theo chiều ngang (0 = tắt). */
+    var pixelGrid: Int = 0
+
     /** Khoảng màu giấy hẹp (độ đậm 1–5%, sắc tím) để các vùng trắng hồng hoặc trắng xanh vẫn được vẽ. */
     fun isPaperPurple(h: Float, s: Float, v: Float): Boolean =
         s in 0.008f..0.055f && v >= 0.9f && h in 265f..310f
@@ -185,7 +188,8 @@ object ImagePlanner {
         smart: Int = ImageAnalyzer.level,
         subject: Int = SubjectMask.mode
     ): Plan {
-        val smartLevel = smart.coerceIn(0, 2)
+        // Vẽ pixel không thêm nét viền.
+        val smartLevel = if (pixelGrid > 0) 0 else smart.coerceIn(0, 2)
         // Bỏ nền tím và trong suốt chỉ có tác dụng khi đang chọn mức Bỏ nền.
         val usePaper = paperSkip && subject == SubjectMask.REMOVE
         val d = detail.coerceIn(0, 2)
@@ -223,10 +227,10 @@ object ImagePlanner {
             }
         }
 
-        val gw = targetGw
-        val gh = targetGh
+        val gw = if (pixelGrid > 0) pixelGrid else targetGw
+        val gh = if (pixelGrid > 0) (pixelGrid / canvasAspect).roundToInt().coerceAtLeast(8) else targetGh
         // Máy ít RAM dùng ít cụm màu hơn; máy có ngân sách lớn phân biệt màu tốt hơn.
-        val k = if (maxQuality) maxColorsForBudget(maxBudgetMb) else COLOR_COUNT[d]
+        val k = if (pixelGrid > 0) 16 else if (maxQuality) maxColorsForBudget(maxBudgetMb) else COLOR_COUNT[d]
         // Giữ nguyên chuỗi lọc hiện có ở cả hai chế độ; MAX tăng độ phân giải và số màu.
         val hq = true
         val darkPaper = forceDark ?: ImageFilters.hasDarkBorder(src)
@@ -354,7 +358,7 @@ object ImagePlanner {
         if (smartLevel >= ImageAnalyzer.ENHANCE) {
             ImageAnalyzer.enhance(r, g, b, gw, gh, paperPx)
         }
-
+        
         if (hq) {
                         ImageFilters.sharpen(r, g, b, gw, gh, 0.45f)
             for (i in 0 until n) {
@@ -607,10 +611,10 @@ object ImagePlanner {
                 var x = 0
 
                 while (x < gw) {
-                    if (order[smooth[base + x]] >= j) {
+                    if (if (pixelGrid > 0) order[smooth[base + x]] == j else order[smooth[base + x]] >= j) {
                         var e = x
 
-                        while (e + 1 < gw && order[smooth[base + e + 1]] >= j) e++
+                        while (e + 1 < gw && (if (pixelGrid > 0) order[smooth[base + e + 1]] == j else order[smooth[base + e + 1]] >= j)) e++
 
                         layerSegs[j].add(Seg(y, x, e))
                         x = e + 1
