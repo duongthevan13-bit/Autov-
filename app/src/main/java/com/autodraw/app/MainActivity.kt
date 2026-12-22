@@ -323,7 +323,7 @@ class MainActivity : Activity() {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val selectedMb = ramChoices[position]
-                                if (ImageStore.maxRamMb(this@MainActivity) != selectedMb) {
+                                                if (ImageStore.maxRamMb(this@MainActivity) != selectedMb) {
                     ImageStore.setMaxRamMb(this@MainActivity, selectedMb)
                     progressiveBarForRam?.let { bar ->
                         bar.max = ImageStore.maxProgressive(this@MainActivity)
