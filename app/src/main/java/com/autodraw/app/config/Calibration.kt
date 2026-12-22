@@ -3,6 +3,7 @@ package com.autodraw.app.config
 import android.content.Context
 import android.graphics.PointF
 import android.graphics.RectF
+import com.autodraw.app.image.ImageStore
 
 /** Kích thước màn hình tham chiếu (Redmi 14C) dùng để suy ra toạ độ mặc định theo tỉ lệ. */
 const val REF_W = 720f
@@ -27,26 +28,26 @@ enum class Target(
     vararg groupsIn: Group
 ) {
     // ----- Nhóm 1: thanh công cụ & cọ -----
-    TOOL_PEN("Bút", "Công cụ: bút", 96f, 1552f, Group.TOOLS),
-    TOOL_ERASER("Tẩy", "Công cụ: tẩy", 184f, 1552f, Group.TOOLS),
-    BTN_COLOR("Màu", "Nút mở bảng màu", 544f, 1552f, Group.TOOLS),
-    BTN_LAYERS("Lớp", "Nút mở bảng lớp", 624f, 1552f, Group.TOOLS),
-    BRUSH_TYPE_FIRST("Cọ1", "Loại cọ đầu tiên (hàng trên thanh công cụ)", 96f, 1420f, Group.TOOLS),
-    BRUSH_TYPE_LAST("Cọ7", "Loại cọ thứ 7 (cuối hàng)", 624f, 1420f, Group.TOOLS),
-    BRUSH_SIZE_MIN("Cỡ-", "Thanh cỡ cọ: đầu trái", 60f, 1323f, Group.TOOLS),
-    BRUSH_SIZE_MAX("Cỡ+", "Thanh cỡ cọ: đầu phải", 576f, 1323f, Group.TOOLS),
+    TOOL_PEN("Bút", "Công cụ: bút", 96f, 1420f, Group.TOOLS),
+    TOOL_ERASER("Tẩy", "Công cụ: tẩy", 184f, 1420f, Group.TOOLS),
+    BTN_COLOR("Màu", "Nút mở bảng màu", 544f, 1420f, Group.TOOLS),
+    BTN_LAYERS("Lớp", "Nút mở bảng lớp", 624f, 1420f, Group.TOOLS),
+    BRUSH_TYPE_FIRST("Cọ1", "Loại cọ đầu tiên (hàng trên thanh công cụ)", 96f, 1288f, Group.TOOLS),
+    BRUSH_TYPE_LAST("Cọ7", "Loại cọ thứ 7 (cuối hàng)", 624f, 1288f, Group.TOOLS),
+    BRUSH_SIZE_MIN("Cỡ-", "Thanh cỡ cọ: đầu trái", 60f, 1191f, Group.TOOLS),
+    BRUSH_SIZE_MAX("Cỡ+", "Thanh cỡ cọ: đầu phải", 576f, 1191f, Group.TOOLS),
     /** Giữa chip đầu tiên của thanh tab bộ phận (Ngực / Eo / Tóc mái…) ở trên canvas; chỉ cần đúng hàng (y). */
     PART_TAB("Tab", "Tab bộ phận đầu tiên (hàng tab trên canvas)", 104f, 212f, Group.TOOLS),
 
     // ----- Nhóm 2: bảng màu HSVA -----
-    HUE_MIN("H-", "Thanh H: đầu trái", 223.5f, 887f, Group.COLOR),
-    HUE_MAX("H+", "Thanh H: đầu phải", 531.5f, 887f, Group.COLOR),
-    SAT_MIN("S-", "Thanh S: đầu trái", 223.5f, 955f, Group.COLOR),
-    SAT_MAX("S+", "Thanh S: đầu phải", 531.5f, 955f, Group.COLOR),
-    VAL_MIN("V-", "Thanh V: đầu trái", 223.5f, 1023f, Group.COLOR),
-    VAL_MAX("V+", "Thanh V: đầu phải", 531.5f, 1023f, Group.COLOR),
-    ALPHA_MIN("A-", "Thanh A: đầu trái", 223.5f, 1083f, Group.COLOR),
-    ALPHA_MAX("A+", "Thanh A: đầu phải", 535.5f, 1083f, Group.COLOR),
+    HUE_MIN("H-", "Thanh H: đầu trái", 223.5f, 755f, Group.COLOR),
+    HUE_MAX("H+", "Thanh H: đầu phải", 531.5f, 755f, Group.COLOR),
+    SAT_MIN("S-", "Thanh S: đầu trái", 223.5f, 823f, Group.COLOR),
+    SAT_MAX("S+", "Thanh S: đầu phải", 531.5f, 823f, Group.COLOR),
+    VAL_MIN("V-", "Thanh V: đầu trái", 223.5f, 891f, Group.COLOR),
+    VAL_MAX("V+", "Thanh V: đầu phải", 531.5f, 891f, Group.COLOR),
+    ALPHA_MIN("A-", "Thanh A: đầu trái", 223.5f, 951f, Group.COLOR),
+    ALPHA_MAX("A+", "Thanh A: đầu phải", 535.5f, 951f, Group.COLOR),
     /** Ô xem trước màu trong bảng màu (để app đọc màu thật sau khi chỉnh). Hãy kéo dấu + vào giữa ô đó. */
     COLOR_PREVIEW("Ô màu", "Ô xem trước màu: nửa PHẢI (màu mới) của ô vuông trên cùng bên trái bảng", 207.5f, 285.5f, Group.COLOR),
 
@@ -74,16 +75,30 @@ enum class Target(
 
 /** Lưu/đọc cấu hình toạ độ (tỉ lệ 0..1 của màn hình) bằng SharedPreferences. */
 class Calibration(context: Context) {
+    private val app = context.applicationContext
+
+    /** Đang ở mục "Vẽ quần áo": màn đó không có thanh khung hình nên công cụ và bảng màu nằm thấp hơn. */
+    private val clothes: Boolean get() = ImageStore.bodyMode(app) != 0
+
+    /** Toạ độ lưu riêng cho từng mục; "2" để bỏ qua toạ độ lưu từ bản cũ. */
+    private fun key(t: Target) = "${t.name}2" + if (clothes) "_clothes" else ""
+
+    private fun defaultY(t: Target): Float {
+        val shifted = t.ordinal <= Target.BRUSH_SIZE_MAX.ordinal ||
+            t.ordinal in Target.HUE_MIN.ordinal..Target.ALPHA_MAX.ordinal
+        return t.defaultFy + if (clothes && shifted) 132f / REF_H else 0f
+    }
+
     private val prefs = context.applicationContext
         .getSharedPreferences("calibration", Context.MODE_PRIVATE)
 
     fun point(t: Target): PointF = PointF(
-        prefs.getFloat("${t.name}_x", t.defaultFx),
-        prefs.getFloat("${t.name}_y", t.defaultFy)
+        prefs.getFloat("${key(t)}_x", t.defaultFx),
+        prefs.getFloat("${key(t)}_y", defaultY(t))
     )
 
     fun setPoint(t: Target, fx: Float, fy: Float) {
-        prefs.edit().putFloat("${t.name}_x", fx).putFloat("${t.name}_y", fy).apply()
+        prefs.edit().putFloat("${key(t)}_x", fx).putFloat("${key(t)}_y", fy).apply()
     }
 
     /** Vị trí thứ [index] (từ 0) trên hàng cách đều đi từ [first] sang [second] (vd. chip lớp, hàng lớp). */
