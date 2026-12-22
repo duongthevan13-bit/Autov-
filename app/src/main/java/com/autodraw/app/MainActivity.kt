@@ -41,6 +41,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Tệp bộ phận đang chờ chọn ảnh; null = ảnh vẽ tranh. */
+private var pendingSlot: String? = null
+
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
@@ -50,6 +53,10 @@ class MainActivity : Activity() {
     private lateinit var kindNote: TextView
     private var kindBtns: List<Button> = emptyList()
     private var bodySession: BodyPlanner.Session? = null
+    private lateinit var pickBtn: Button
+    private lateinit var kindRow: LinearLayout
+    private lateinit var partBox: LinearLayout
+    private var sectionBtns: List<Button> = emptyList()
     private var planVersion = 0
     private var session: PartPlanner.Session? = null
     private var partIdx = 0
@@ -148,12 +155,13 @@ class MainActivity : Activity() {
             }
         })
         column.addView(stepBtn("3", "Chọn ảnh", true) {
+            pendingSlot = null
             val i = Intent(Intent.ACTION_GET_CONTENT).apply {
                 type = "image/*"
                 addCategory(Intent.CATEGORY_OPENABLE)
             }
             startActivityForResult(Intent.createChooser(i, "Chọn ảnh"), REQ_IMAGE)
-        })
+        }.also { pickBtn = it })
         // Thẻ cài đặt: chỉ còn Progressive (các mục khác đã cố định).
         val settings = card()
         settings.addView(text("Cài đặt vẽ", 16f, true))
@@ -161,36 +169,42 @@ class MainActivity : Activity() {
             setPadding(0, px(2), 0, px(8))
         })
         // Kiểu vẽ: ảnh thường hoặc vẽ nhân vật theo tab bộ phận (Áo / Quần / Đầu).
-        settings.addView(text("Kiểu vẽ", 14f, true).apply { setPadding(0, px(4), 0, px(6)) })
-        val kindRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = lp(0)
-        }
-        kindBtns = listOf("Ảnh thường", "👕 Áo", "👖 Quần", "🙂 Đầu").mapIndexed { i, t ->
-            Button(this).apply {
-                text = t
-                isAllCaps = false
-                textSize = 12f
-                stateListAnimator = null
-                minHeight = px(44)
-                minimumHeight = px(44)
-                minWidth = 0
-                minimumWidth = 0
-                setPadding(px(4), 0, px(4), 0)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (i > 0) marginStart = px(6)
-                }
-                setOnClickListener {
-                    ImageStore.setBodyMode(this@MainActivity, i)
-                    styleKindBtns()
-                    refreshPreview()
-                }
+        fun choice(t: String, i: Int, mode: () -> Int) = Button(this).apply {
+            text = t
+            isAllCaps = false
+            textSize = 13f
+            stateListAnimator = null
+            minHeight = px(48)
+            minimumHeight = px(48)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(px(4), px(4), px(4), px(4))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (i > 0) marginStart = px(6)
+            }
+            setOnClickListener {
+                ImageStore.setBodyMode(this@MainActivity, mode())
+                styleKindBtns()
+                refreshPreview()
             }
         }
-        kindBtns.forEach { kindRow.addView(it) }
+        fun choiceRow(buttons: List<Button>) = LinearLayout(this).apply {
+            isBaselineAligned = false
+            layoutParams = lp(6)
+            buttons.forEach { addView(it) }
+        }
+        sectionBtns = listOf(
+            choice("1. Vẽ tranh", 0) { 0 },
+            choice("2. Vẽ quần áo,…", 1) { ImageStore.bodyMode(this).coerceAtLeast(1) }
+        )
+        settings.addView(choiceRow(sectionBtns))
+        kindBtns = listOf("👕 Áo", "👖 Quần", "🙂 Đầu").mapIndexed { i, t -> choice(t, i) { i + 1 } }
+        kindRow = choiceRow(kindBtns)
         settings.addView(kindRow)
         kindNote = text("", 12f, false, muted).apply { setPadding(0, px(6), 0, px(6)) }
         settings.addView(kindNote)
+        partBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        settings.addView(partBox)
         styleKindBtns()
 
         settings.addView(text("Bộ lọc ảnh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
@@ -335,7 +349,7 @@ class MainActivity : Activity() {
             }
         }
         progLabel = text("", 13f)
-        settings.addView(progLabel)
+                settings.addView(progLabel)
         val progressiveBar = SeekBar(this).apply {
             max = ImageStore.maxProgressive(this@MainActivity)
             progress = ImageStore.progressive(this@MainActivity)
@@ -437,9 +451,10 @@ class MainActivity : Activity() {
         info.text = "Đang đọc ảnh…"
         val ctx = applicationContext
         Thread {
-            val ok = ImageStore.save(ctx, uri)
+            val slot = pendingSlot
+            val ok = if (slot == null) ImageStore.save(ctx, uri) else ImageStore.save(ctx, uri, slot)
             runOnUiThread {
-                if (ok) refreshPreview() else info.text = "Không đọc được ảnh này."
+                if (ok) { styleKindBtns(); refreshPreview() } else info.text = "Không đọc được ảnh này."
             }
         }.start()
     }
@@ -451,8 +466,9 @@ class MainActivity : Activity() {
         val my = ++planVersion
         info.text = "Đang xử lý ảnh…"
         Thread {
-            val bmp = ImageStore.load(ctx)
-            if (bmp == null) {
+            val body = ImageStore.bodyMode(ctx) != 0
+            val bmp = if (body) null else ImageStore.load(ctx)
+            if (!body && bmp == null) {
                 runOnUiThread {
                     if (my == planVersion) {
                         preview.setImageDrawable(null)
@@ -478,31 +494,28 @@ class MainActivity : Activity() {
                     if (mode != 0) {
                         val kind = BodyKind.values()[mode - 1]
                         val bs = BodyPlanner.Session(
-                            bmp, cal, w, h, px, kind, ImageStore.detail(ctx), rows,
-                            ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx),
-                            maxQuality, safeRamMb, ultraRowsAllowed
+                            { i -> ImageStore.load(ctx, ImageStore.partName(kind.name, i)) },
+                            { i -> ImageStore.has(ctx, ImageStore.partName(kind.name, i)) },
+                            cal, w, h, px, kind, ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx),
+                            ImageStore.detail(ctx), rows, maxQuality, safeRamMb, ultraRowsAllowed
                         )
-                        val (bplan, bsteps) = bs.stepsFor(0)
-                        val bms = DrawPlan.estimateMs(bsteps, DrawPlan.strokeTimeScale(ctx)) * bs.count
-                        val bfinish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + bms))
-                        val bmsg = "⏱ Ước tính cả ${kind.label}: ${formatDuration(bms)} (vẽ ngay thì xong lúc $bfinish)\n" +
-                            "Hình: ảnh đã căn vào khung xương mẫu. Mỗi tab chỉ vẽ phần thuộc bộ phận đó."
-                        val line = "Tab 1/${bs.count}: ${kind.parts[0].name} · ${DrawPlan.drawStrokeCount(bsteps)} nét" +
-                            (if (bs.count > 1) " (bấm vào hình để xem tab khác)" else "") + "\n$bmsg"
+                        val first = bs.filled.firstOrNull()
+                        val shown = first?.let { bs.stepsFor(it) }
+                        val line = if (first == null) "Chưa chọn ảnh cho bộ phận nào."
+                            else "${kind.parts[first].name} · ${bs.filled.size} bộ phận có ảnh (bấm vào hình để xem tiếp)"
                         runOnUiThread {
                             if (my == planVersion) {
                                 bodySession = bs
                                 session = null
                                 partIdx = 0
-                                partsMsg = bmsg
-                                preview.setImageBitmap(bplan.preview)
+                                preview.setImageBitmap(shown?.first?.preview)
                                 info.text = line
                             }
                         }
                         return@Thread
                     }
                     val ss = PartPlanner.Session(
-                        bmp, cal, w, h, px, ImageStore.detail(ctx), ImageStore.fit(ctx), rows,
+                        bmp!!, cal, w, h, px, ImageStore.detail(ctx), ImageStore.fit(ctx), rows,
                         ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), ImageStore.parts(ctx),
                         maxQuality, safeRamMb, ultraRowsAllowed
                     )
@@ -564,18 +577,22 @@ class MainActivity : Activity() {
 
     /** Chế độ Áo / Quần / Đầu: bấm vào hình để xem số nét của tab kế tiếp. */
     private fun showNextTab(bs: BodyPlanner.Session) {
-        if (bs.count <= 1) return
+        if (bs.filled.size <= 1) return
         val my = planVersion
-        partIdx = (partIdx + 1) % bs.count
-        val idx = partIdx
+        partIdx = (partIdx + 1) % bs.filled.size
+        val at = partIdx
+        val idx = bs.filled[at]
         Thread {
             try {
-                val (_, st) = bs.stepsFor(idx)
-                val line = "Tab ${idx + 1}/${bs.count}: ${bs.kind.parts[idx].name} · ${DrawPlan.drawStrokeCount(st)} nét " +
-                    "(bấm vào hình để xem tab khác)\n$partsMsg"
-                runOnUiThread { if (my == planVersion && idx == partIdx) info.text = line }
+                val (plan, st) = bs.stepsFor(idx)
+                runOnUiThread {
+                    if (my == planVersion && at == partIdx) {
+                        preview.setImageBitmap(plan?.preview)
+                        info.text = "${bs.kind.parts[idx].name} · ${DrawPlan.drawStrokeCount(st)} nét (bấm vào hình để xem tiếp)"
+                    }
+                }
             } catch (e: Throwable) {
-                runOnUiThread { info.text = "Lỗi xử lý tab ${idx + 1} (thiếu RAM)." }
+                runOnUiThread { info.text = "Lỗi xử lý ${bs.kind.parts[idx].name} (thiếu RAM)." }
             }
         }.start()
     }
@@ -583,14 +600,49 @@ class MainActivity : Activity() {
     private fun styleKindBtns() {
         val sel = ImageStore.bodyMode(this)
         val d = resources.displayMetrics.density
-        kindBtns.forEachIndexed { i, b ->
-            val on = i == sel
+        (sectionBtns + kindBtns).forEachIndexed { n, b ->
+            val on = if (n < 2) (n == 1) == (sel != 0) else n - 1 == sel
             b.background = GradientDrawable().apply {
                 setColor(if (on) teal else Color.WHITE)
                 cornerRadius = 12 * d
                 setStroke(d.toInt().coerceAtLeast(1), teal)
             }
             b.setTextColor(if (on) Color.WHITE else teal)
+        }
+        val body = if (sel == 0) View.GONE else View.VISIBLE
+        kindRow.visibility = body
+        partBox.visibility = body
+        pickBtn.visibility = if (sel == 0) View.VISIBLE else View.GONE
+        partBox.removeAllViews()
+        if (sel != 0) {
+            val kind = BodyKind.values()[sel - 1]
+            kind.parts.forEachIndexed { i, part ->
+                val name = ImageStore.partName(kind.name, i)
+                val has = ImageStore.has(this, name)
+                val row = LinearLayout(this)
+                row.addView(Button(this).apply {
+                    text = if (has) "✓ ${part.name} (đổi ảnh)" else "＋ ${part.name}"
+                    isAllCaps = false
+                    setOnClickListener {
+                        pendingSlot = name
+                        val pick = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            type = "image/*"
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                        }
+                        startActivityForResult(Intent.createChooser(pick, part.name), REQ_IMAGE)
+                    }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (has) row.addView(Button(this).apply {
+                    text = "✕ Xoá"
+                    isAllCaps = false
+                    setOnClickListener {
+                        ImageStore.delete(this@MainActivity, name)
+                        styleKindBtns()
+                        refreshPreview()
+                    }
+                })
+                partBox.addView(row)
+            }
         }
         kindNote.text = if (sel == 0) {
             "Vẽ ảnh bình thường trên khung HiPaint."
