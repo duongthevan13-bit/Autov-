@@ -9,6 +9,7 @@ import com.autodraw.app.image.ImagePlanner
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -49,6 +50,48 @@ object DrawPlan {
     private const val MAX_CHAIN_PX = 5000f
 
     private class Chain(val pts: List<PointF>, val len: Float, val first: ImagePlanner.Seg)
+
+    /** Bề dày nét viền theo ô lưới: đủ dày để rõ nét nhưng vẫn mảnh, gọn. */
+    private const val LINE_WIDTH_CELLS = 1.5f
+
+    /**
+     * Nét viền: mỗi đường cong là MỘT nét liền (không nhấc bút), đi theo điểm đã làm mượt.
+     * Nét quá dài được cắt thành các nét nối tiếp đúng tại điểm cắt.
+     */
+    private fun lineSteps(c: ImagePlanner.PlannedColor, canvas: RectF, cellW: Float, cellH: Float): List<Step> {
+        val out = ArrayList<Step>()
+        for (ln in c.lines) {
+            val n = ln.xy.size / 2
+            if (n < 2) continue
+            var pts = ArrayList<PointF>()
+            var len = 0f
+            var first: ImagePlanner.Seg? = null
+
+            for (i in 0 until n) {
+                val gx = ln.xy[2 * i]
+                val gy = ln.xy[2 * i + 1]
+                val x = canvas.left + gx * cellW
+                val y = canvas.top + gy * cellH
+                if (pts.isEmpty()) {
+                    first = ImagePlanner.Seg(gy.toInt().coerceAtLeast(0), gx.toInt().coerceAtLeast(0), gx.toInt().coerceAtLeast(0))
+                } else {
+                    val last = pts[pts.size - 1]
+                    len += hypot(x - last.x, y - last.y)
+                }
+                pts.add(PointF(x, y))
+
+                if (len >= MAX_CHAIN_PX && i < n - 1) {
+                    out.add(Step.Stroke(pts, (60 + len * 0.9f).toLong(), first, c.rgb))
+                    pts = ArrayList()
+                    pts.add(PointF(x, y))
+                    first = ImagePlanner.Seg(gy.toInt().coerceAtLeast(0), gx.toInt().coerceAtLeast(0), gx.toInt().coerceAtLeast(0))
+                    len = 0f
+                }
+            }
+            if (pts.size >= 2) out.add(Step.Stroke(pts, (60 + len * 0.9f).toLong(), first, c.rgb))
+        }
+        return out
+    }
 
     /**
      * Nối các đoạn ngang cùng màu nằm ở hàng liền kề (chồng nhau theo x) thành MỘT nét liền: bút không nhấc lên,
@@ -205,6 +248,7 @@ object DrawPlan {
         }
 
         for (c in plan.colors) {
+            if (c.isOutline && c.lines.isEmpty()) continue
             steps.add(Step.Tap(colorBtn.x, colorBtn.y))
             steps.add(Step.Wait(900))
             val sliders = arrayOf(hue, sat, vl)
@@ -222,6 +266,20 @@ object DrawPlan {
             steps.add(Step.CheckColor(preview.x, preview.y, c.rgb))
             steps.add(Step.Tap(close.x, close.y))
             steps.add(Step.Wait(900))
+
+            if (c.isOutline) {
+                // Viền vẽ cuối cùng, đè lên các mảng màu, bằng các nét cong liền mạch.
+                if (!auto) {
+                    if (penMode != LINE_PEN) {
+                        selectPen(LINE_PEN)
+                        penMode = LINE_PEN
+                    }
+                } else {
+                    setSize(fracOf(max(cellW, cellH) * LINE_WIDTH_CELLS))
+                }
+                steps.addAll(lineSteps(c, canvas, cellW, cellH))
+                continue
+            }
 
             if (!auto) {
                 // Màu tối = nét viền: bút thứ 1; các màu còn lại tô bằng bút thứ 2.
