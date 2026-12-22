@@ -27,26 +27,26 @@ enum class Target(
     vararg groupsIn: Group
 ) {
     // ----- Nhóm 1: thanh công cụ & cọ -----
-    TOOL_PEN("Bút", "Công cụ: bút", 96f, 1420f, Group.TOOLS),
-    TOOL_ERASER("Tẩy", "Công cụ: tẩy", 184f, 1420f, Group.TOOLS),
-    BTN_COLOR("Màu", "Nút mở bảng màu", 544f, 1420f, Group.TOOLS),
-    BTN_LAYERS("Lớp", "Nút mở bảng lớp", 624f, 1420f, Group.TOOLS),
-    BRUSH_TYPE_FIRST("Cọ1", "Loại cọ đầu tiên (hàng trên thanh công cụ)", 96f, 1288f, Group.TOOLS),
-    BRUSH_TYPE_LAST("Cọ7", "Loại cọ thứ 7 (cuối hàng)", 624f, 1288f, Group.TOOLS),
-    BRUSH_SIZE_MIN("Cỡ-", "Thanh cỡ cọ: đầu trái", 60f, 1192f, Group.TOOLS),
-    BRUSH_SIZE_MAX("Cỡ+", "Thanh cỡ cọ: đầu phải", 576f, 1192f, Group.TOOLS),
+    TOOL_PEN("Bút", "Công cụ: bút", 96f, 1552f, Group.TOOLS),
+    TOOL_ERASER("Tẩy", "Công cụ: tẩy", 184f, 1552f, Group.TOOLS),
+    BTN_COLOR("Màu", "Nút mở bảng màu", 544f, 1552f, Group.TOOLS),
+    BTN_LAYERS("Lớp", "Nút mở bảng lớp", 624f, 1552f, Group.TOOLS),
+    BRUSH_TYPE_FIRST("Cọ1", "Loại cọ đầu tiên (hàng trên thanh công cụ)", 96f, 1420f, Group.TOOLS),
+    BRUSH_TYPE_LAST("Cọ7", "Loại cọ thứ 7 (cuối hàng)", 624f, 1420f, Group.TOOLS),
+    BRUSH_SIZE_MIN("Cỡ-", "Thanh cỡ cọ: đầu trái", 60f, 1323f, Group.TOOLS),
+    BRUSH_SIZE_MAX("Cỡ+", "Thanh cỡ cọ: đầu phải", 576f, 1323f, Group.TOOLS),
     /** Giữa chip đầu tiên của thanh tab bộ phận (Ngực / Eo / Tóc mái…) ở trên canvas; chỉ cần đúng hàng (y). */
     PART_TAB("Tab", "Tab bộ phận đầu tiên (hàng tab trên canvas)", 104f, 212f, Group.TOOLS),
 
     // ----- Nhóm 2: bảng màu HSVA -----
-    HUE_MIN("H-", "Thanh H: đầu trái", 223.5f, 754.5f, Group.COLOR),
-    HUE_MAX("H+", "Thanh H: đầu phải", 531.5f, 754.5f, Group.COLOR),
-    SAT_MIN("S-", "Thanh S: đầu trái", 223.5f, 822.5f, Group.COLOR),
-    SAT_MAX("S+", "Thanh S: đầu phải", 531.5f, 822.5f, Group.COLOR),
-    VAL_MIN("V-", "Thanh V: đầu trái", 223.5f, 890.5f, Group.COLOR),
-    VAL_MAX("V+", "Thanh V: đầu phải", 531.5f, 890.5f, Group.COLOR),
-    ALPHA_MIN("A-", "Thanh A: đầu trái", 223.5f, 950.5f, Group.COLOR),
-    ALPHA_MAX("A+", "Thanh A: đầu phải", 535.5f, 950.5f, Group.COLOR),
+    HUE_MIN("H-", "Thanh H: đầu trái", 223.5f, 887f, Group.COLOR),
+    HUE_MAX("H+", "Thanh H: đầu phải", 531.5f, 887f, Group.COLOR),
+    SAT_MIN("S-", "Thanh S: đầu trái", 223.5f, 955f, Group.COLOR),
+    SAT_MAX("S+", "Thanh S: đầu phải", 531.5f, 955f, Group.COLOR),
+    VAL_MIN("V-", "Thanh V: đầu trái", 223.5f, 1023f, Group.COLOR),
+    VAL_MAX("V+", "Thanh V: đầu phải", 531.5f, 1023f, Group.COLOR),
+    ALPHA_MIN("A-", "Thanh A: đầu trái", 223.5f, 1083f, Group.COLOR),
+    ALPHA_MAX("A+", "Thanh A: đầu phải", 535.5f, 1083f, Group.COLOR),
     /** Ô xem trước màu trong bảng màu (để app đọc màu thật sau khi chỉnh). Hãy kéo dấu + vào giữa ô đó. */
     COLOR_PREVIEW("Ô màu", "Ô xem trước màu: nửa PHẢI (màu mới) của ô vuông trên cùng bên trái bảng", 207.5f, 285.5f, Group.COLOR),
 
