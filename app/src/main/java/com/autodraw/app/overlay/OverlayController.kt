@@ -25,6 +25,7 @@ import com.autodraw.app.config.Group
 import com.autodraw.app.config.Target
 import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
+import com.autodraw.app.image.SubjectMask
 import com.autodraw.app.service.BodyKind
 import com.autodraw.app.service.BodyPlanner
 import com.autodraw.app.service.DrawPlan
@@ -115,6 +116,8 @@ class OverlayController(
         panelLp = lp
         runner.onStateChanged = { onRunnerState() }
         refreshState()
+        // Tách chủ thể sẵn ở nền để lúc bấm Vẽ không phải chờ.
+        Thread { ImageStore.load(service)?.let { SubjectMask.prefetch(it) } }.start()
     }
 
     fun hide() {
@@ -374,7 +377,7 @@ class OverlayController(
         if (running) showStopBar() else hideStopBar()
     }
         private fun showStopBar() {
-        if (stopBar != null) return
+                    if (stopBar != null) return
         val bar = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             background = rounded(0xE6212121.toInt(), 14)
@@ -440,7 +443,16 @@ class OverlayController(
             toast("Đang vẽ: bấm Dừng trước")
             return true
         }
-        return building || SystemClock.elapsedRealtime() < lockUntil
+        if (building) {
+            toast("Đang xử lý ảnh, đợi một chút…")
+            return true
+        }
+        return SystemClock.elapsedRealtime() < lockUntil
+    }
+
+    /** Hiện ngay trên tiêu đề bảng là đang xử lý ảnh (trước khi nét đầu tiên được vẽ). */
+    private fun showBuildingLabel() {
+        if (panel != null) headerView.text = "⠿ VẼ TRANH AUTU · ⏳ Đang xử lý ảnh…"
     }
 
     private fun togglePause() {
@@ -498,14 +510,15 @@ class OverlayController(
         val maxQ = if (testBmp != null) false else ImageStore.maxQuality(service)
         val maxRamMb = ImageStore.maxRamMb(service)
         building = true
+        showBuildingLabel()
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height(), maxQ, maxRamMb)
                 val session = PartPlanner.Session(bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ, maxRamMb)
                 val (plan, steps) = session.stepsFor(0)
-                ui.post { building = false; if (panel != null) onDone(Built(plan, steps, px, session)) }
+                ui.post { building = false; refreshState(); if (panel != null) onDone(Built(plan, steps, px, session)) }
             } catch (e: Throwable) {
-                ui.post { building = false; toast("Lỗi xử lý ảnh (có thể thiếu RAM): giảm Progressive / Độ chi tiết") }
+                ui.post { building = false; refreshState(); toast("Lỗi xử lý ảnh (có thể thiếu RAM): giảm Progressive / Độ chi tiết") }
             }
         }.start()
     }
@@ -524,6 +537,7 @@ class OverlayController(
         val maxQ = ImageStore.maxQuality(service)
         val maxRamMb = ImageStore.maxRamMb(service)
         building = true
+        showBuildingLabel()
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height(), maxQ, maxRamMb)
@@ -533,12 +547,13 @@ class OverlayController(
                     cal, w, h, px, kind, auto, brushMax, detail, rows, maxQ, maxRamMb
                 )
                 if (session.count == 0) {
-                    ui.post { building = false; toast("Chưa chọn ảnh cho bộ phận nào của ${kind.label}") }
+                    ui.post { building = false; refreshState(); toast("Chưa chọn ảnh cho bộ phận nào của ${kind.label}") }
                     return@Thread
                 }
                 val (_, steps) = session.stepsFor(0)
                 ui.post {
                     building = false
+                    refreshState()
                     if (panel == null) return@post
                     toast("${kind.label}: ${session.filled.size} bộ phận có ảnh")
                     runner.partProvider = { index, deliver ->
@@ -557,7 +572,7 @@ class OverlayController(
                     runner.start(steps)
                 }
             } catch (e: Throwable) {
-                ui.post { building = false; toast("Lỗi phân tích ảnh (thiếu RAM?): giảm Progressive") }
+                ui.post { building = false; refreshState(); toast("Lỗi phân tích ảnh (thiếu RAM?): giảm Progressive") }
             }
         }.start()
     }
