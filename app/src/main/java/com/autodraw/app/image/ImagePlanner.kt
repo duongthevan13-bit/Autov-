@@ -356,7 +356,7 @@ object ImagePlanner {
         }
 
         if (hq) {
-            ImageFilters.sharpen(r, g, b, gw, gh, 0.45f)
+                        ImageFilters.sharpen(r, g, b, gw, gh, 0.45f)
             for (i in 0 until n) {
                 lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
             }
@@ -385,7 +385,7 @@ object ImagePlanner {
             f2 = b
         }
 
-        val stepS = maxOf(1, n / 250_000)
+        val stepS = maxOf(1, n / 60_000)
         var sample = (0 until n step stepS)
             .filter { !paperPx[it] }
             .sortedBy { lum[it] }
@@ -463,7 +463,7 @@ object ImagePlanner {
             label[i] = best
         }
 
-        for (iter in 0 until 60) {
+        for (iter in 0 until 30) {
             for (i in sample) assignOne(i)
 
             val s0 = FloatArray(k)
@@ -497,11 +497,27 @@ object ImagePlanner {
                 }
             }
 
-            if (moved < 0.02f * k) break
+            if (moved < 0.05f * k) break
         }
 
+        // Gán màu cho toàn ảnh: các điểm cùng ô Lab 1x1x1 dùng chung kết quả nên nhanh hơn rất nhiều.
+        val labelCache = HashMap<Int, Int>()
         for (i in 0 until n) {
-            if (paperPx[i]) label[i] = k else assignOne(i)
+            if (paperPx[i]) {
+                label[i] = k
+                continue
+            }
+            val q0 = (f0[i] + 256f).toInt() and 0x3FF
+            val q1 = (f1[i] + 256f).toInt() and 0x3FF
+            val q2 = (f2[i] + 256f).toInt() and 0x3FF
+            val key = (q0 shl 20) or (q1 shl 10) or q2
+            val hit = labelCache[key]
+            if (hit != null) {
+                label[i] = hit
+            } else {
+                assignOne(i)
+                labelCache[key] = label[i]
+            }
         }
 
         // Gộp các màu gần nhau để nền chuyển sắc không bị chia dải, vùng tô đều và sạch hơn.
