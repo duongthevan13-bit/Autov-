@@ -29,7 +29,11 @@ object SubjectMask {
     var lastError: String? = null
 
     private const val SEG_SIDE = 512
-    private const val RETRY_AFTER_MS = 45_000L
+    /** Lỗi (chưa có mạng / chưa tải model) thì không thử lại trong 10 phút để không bắt người dùng chờ mỗi lần bấm Vẽ. */
+    private const val RETRY_AFTER_MS = 600_000L
+
+    /** Chờ ML Kit tối đa bấy nhiêu giây rồi bỏ qua, vẽ như bình thường. */
+    private const val TIMEOUT_SEC = 6L
 
     private class Result(val key: Long, val w: Int, val h: Int, val conf: FloatArray)
 
@@ -58,6 +62,7 @@ object SubjectMask {
         return h
     }
 
+    @Synchronized
     private fun get(src: Bitmap): Result? {
         val key = keyOf(src)
         cache?.let { if (it.key == key) return it }
@@ -71,6 +76,17 @@ object SubjectMask {
             failedAt = System.currentTimeMillis()
         }
         return res
+    }
+
+    /**
+     * Tách chủ thể trước ở luồng nền (khi mở bảng điều khiển) để lúc bấm Vẽ đã có sẵn kết quả,
+     * không phải chờ ML Kit nữa.
+     */
+    fun prefetch(src: Bitmap) {
+        if (mode == OFF) return
+        Thread {
+            try { get(src) } catch (_: Throwable) { }
+        }.start()
     }
 
     /** Chạy ở luồng nền (Tasks.await không được gọi ở main thread; nếu lỡ gọi sẽ trả null). */
@@ -96,7 +112,7 @@ object SubjectMask {
         return try {
             val out = Tasks.await(
                 segmenter.process(InputImage.fromBitmap(flat, 0)),
-                20, TimeUnit.SECONDS
+                TIMEOUT_SEC, TimeUnit.SECONDS
             )
             val buf = out.foregroundConfidenceMask
             if (buf == null) {
