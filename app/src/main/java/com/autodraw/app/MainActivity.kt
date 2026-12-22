@@ -209,21 +209,28 @@ class MainActivity : Activity() {
 
         settings.addView(text("Bộ lọc ảnh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
         settings.addView(text("Áp dụng đồng nhất cho ảnh xem trước và ảnh dùng để vẽ.", 11f, false, muted))
+        // Các mục Pixel nằm cuối danh sách, sau các bộ lọc ảnh.
+        val grids = intArrayOf(32, 64, 128)
+        val presets = ImageFilters.PRESET_NAMES.size
         val filterSpinner = Spinner(this).apply {
             val adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_item,
-                ImageFilters.PRESET_NAMES.toList()
+                ImageFilters.PRESET_NAMES.toList() + grids.map { "Vẽ pixel $it ô" }
             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             this.adapter = adapter
-            setSelection(ImageStore.filterMode(this@MainActivity))
+            val pixel = grids.indexOf(ImageStore.pixelGrid(this@MainActivity))
+            setSelection(if (pixel >= 0) presets + pixel else ImageStore.filterMode(this@MainActivity))
         }
         settings.addView(filterSpinner)
         filterSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (ImageStore.filterMode(this@MainActivity) != position) {
-                    ImageStore.setFilterMode(this@MainActivity, position)
+                val grid = if (position >= presets) grids[position - presets] else 0
+                val mode = if (grid > 0) 0 else position // Pixel dùng ảnh gốc
+                if (ImageStore.filterMode(this@MainActivity) != mode || ImageStore.pixelGrid(this@MainActivity) != grid) {
+                    ImageStore.setFilterMode(this@MainActivity, mode)
+                    ImageStore.setPixelGrid(this@MainActivity, grid)
                     refreshPreview()
                 }
             }
@@ -345,7 +352,7 @@ class MainActivity : Activity() {
                     }
                     updateProgLabel()
                     refreshPreview()
-                }
+                                    }
             }
         }
         progLabel = text("", 13f)
