@@ -288,7 +288,6 @@ object DrawPlan {
                 if (penMode != PIXEL_PEN) {
                     selectPen(PIXEL_PEN)
                     penMode = PIXEL_PEN
-                    setSize(PIXEL_SIZE_F)
                 }
                 // Đi qua tâm các ô: một ô là một chấm, các ô liền nhau là một đường kéo.
                 for (sg in c.segs) {
@@ -304,7 +303,7 @@ object DrawPlan {
 
             if (!auto) {
                 // Màu tối = nét viền: bút thứ 1; các màu còn lại tô bằng bút thứ 2.
-                val want = if (c.v <= OUTLINE_V) LINE_PEN else FILL_PEN
+                val want = LINE_PEN // vẽ tranh chỉ dùng bút thứ 1
                 if (want != penMode) {
                     selectPen(want)
                     penMode = want
