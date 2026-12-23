@@ -80,6 +80,13 @@ class OverlayController(
     private var lockUntil = 0L
     /** Đang xử lý ảnh ở luồng nền: không cho bấm "Vẽ ảnh" lần nữa. */
     private var building = false
+        set(value) {
+            field = value
+            drawBtn?.isEnabled = !value
+            drawBtn?.text = if (value) "⏳ Đã nhận, chờ…" else "🎨 Vẽ ảnh"
+            if (value) showBuildingLabel()
+        }
+    private var drawBtn: Button? = null
 
     // đồng hồ chạy: dừng khi tạm dừng, chạy tiếp khi tiếp tục
     private val ui = Handler(Looper.getMainLooper())
@@ -208,7 +215,7 @@ class OverlayController(
             button("Thử lớp") { runLayerTest() },
             button("Thử cọ") { runBrushTest() }
         )
-        val runRow = row(button("🎨 Vẽ ảnh") { runImage() }, pauseBtn, button("⏹ Dừng") { stopRun() })
+        val runRow = row(button("🎨 Vẽ ảnh") { runImage() }.also { drawBtn = it }, pauseBtn, button("⏹ Dừng") { stopRun() })
         val viewRow = row(frameBtn, button("Ẩn") { hide() })
         val groupRow = row(*groupBtns.values.toTypedArray())
 
@@ -402,11 +409,11 @@ class OverlayController(
         val (x, y) = safeBarPos(w, h, dpi(150), dpi(52))
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -465,7 +472,7 @@ class OverlayController(
 
     /** Hiện ngay trên tiêu đề bảng là đang xử lý ảnh (trước khi nét đầu tiên được vẽ). */
     private fun showBuildingLabel() {
-        if (panel != null) headerView.text = "⠿ VẼ TRANH AUTU · ⏳ Đang xử lý ảnh…"
+        if (panel != null) headerView.text = "⠿ VẼ TRANH AUTU · ✅ Đã nhận lệnh vẽ · đang chuẩn bị…"
     }
 
     private fun togglePause() {
