@@ -317,6 +317,7 @@ class OverlayController(
                     val avg = runner.colorDiffSum / runner.colorChecks
                     toast("Kiểm màu: ${runner.colorMismatch}/${runner.colorChecks} màu lệch (lệch TB $avg/765)")
                 }
+                if (runner.fillLeaks > 0) toast("Sơn tràn ${runner.fillLeaks} lần: đã hoàn tác và tô lại bằng nét")
                 stopTicking()
                 lockUntil = now + 1500L
                 setRunningUi(false)
@@ -409,7 +410,7 @@ class OverlayController(
         val (x, y) = safeBarPos(w, h, dpi(150), dpi(52))
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
-                        WindowManager.LayoutParams.WRAP_CONTENT,
+                                    WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
