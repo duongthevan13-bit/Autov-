@@ -163,7 +163,11 @@ object ImageStore {
     }
 
     /** Mức phân tích ảnh: 0 tắt, 1 làm rõ ảnh, 2 làm rõ + viền nét (mặc định). */
-    fun pixelGrid(ctx: Context): Int = prefs(ctx).getInt("pixel_grid", 0)
+    fun fillMode(ctx: Context): Boolean = prefs(ctx).getBoolean("fill_mode", false)
+
+    fun setFillMode(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("fill_mode", on).apply()
+
+    fun pixelGrid(ctx: Context): Int = if (prefs(ctx).getInt("pixel_grid", 0) > 0) 200 else 0
 
     fun setPixelGrid(ctx: Context, n: Int) {
         prefs(ctx).edit().putInt("pixel_grid", n).apply()
