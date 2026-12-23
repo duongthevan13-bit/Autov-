@@ -29,6 +29,7 @@ import com.autodraw.app.image.SubjectMask
 import com.autodraw.app.service.BodyKind
 import com.autodraw.app.service.BodyPlanner
 import com.autodraw.app.service.DrawPlan
+import com.autodraw.app.service.VideoFrames
 import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.AutoDrawService
 import com.autodraw.app.service.GestureRunner
@@ -388,7 +389,7 @@ class OverlayController(
         val (w, h) = screenSize()
         val (x, y) = safeBarPos(w, h, dpi(150), dpi(52))
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -584,6 +585,10 @@ class OverlayController(
             runBody()
             return
         }
+        if (VideoFrames.has(service)) {
+            runVideo()
+            return
+        }
         toast("Đang xử lý ảnh…")
         buildAsync { b ->
             refreshViewLabels()
@@ -608,6 +613,24 @@ class OverlayController(
             }
             runner.start(b.steps)
         }
+    }
+
+    private fun runVideo() {
+        toast("Đang phân tích ${VideoFrames.COUNT} khung hình…")
+        val (w, h) = screenSize()
+        building = true
+        Thread {
+            try {
+                val steps = VideoFrames.steps(service, cal, w, h)
+                ui.post {
+                    building = false
+                    runner.partProvider = null
+                    runner.start(steps)
+                }
+            } catch (e: Throwable) {
+                ui.post { building = false; toast("Lỗi xử lý video (thiếu RAM?)") }
+            }
+        }.start()
     }
 
     // ---------- khung + bóng ----------
