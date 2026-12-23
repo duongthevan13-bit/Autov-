@@ -29,7 +29,6 @@ import com.autodraw.app.image.SubjectMask
 import com.autodraw.app.service.BodyKind
 import com.autodraw.app.service.BodyPlanner
 import com.autodraw.app.service.DrawPlan
-import com.autodraw.app.service.FillDraw
 import com.autodraw.app.service.VideoFrames
 import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.AutoDrawService
@@ -317,7 +316,6 @@ class OverlayController(
                     val avg = runner.colorDiffSum / runner.colorChecks
                     toast("Kiểm màu: ${runner.colorMismatch}/${runner.colorChecks} màu lệch (lệch TB $avg/765)")
                 }
-                if (runner.fillLeaks > 0) toast("Sơn tràn ${runner.fillLeaks} lần: đã hoàn tác và tô lại bằng nét")
                 stopTicking()
                 lockUntil = now + 1500L
                 setRunningUi(false)
@@ -400,7 +398,7 @@ class OverlayController(
         private fun showStopBar() {
                     if (stopBar != null) return
         val bar = LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
+                        orientation = LinearLayout.HORIZONTAL
             background = rounded(0xE6212121.toInt(), 14)
             setPadding(dpi(4), dpi(4), dpi(4), dpi(4))
             addView(button("⏸") { runner.pause() })
@@ -609,10 +607,6 @@ class OverlayController(
             runVideo()
             return
         }
-        if (ImageStore.fillMode(service)) {
-            runFill()
-            return
-        }
         toast("Đang xử lý ảnh…")
         buildAsync { b ->
             refreshViewLabels()
@@ -637,24 +631,6 @@ class OverlayController(
             }
             runner.start(b.steps)
         }
-    }
-
-    private fun runFill() {
-        val (w, h) = screenSize()
-        building = true
-        toast("Đang chia mảng màu…")
-        Thread {
-            try {
-                val steps = FillDraw.steps(service, cal, w, h)
-                ui.post {
-                    building = false
-                    runner.partProvider = null
-                    runner.start(steps)
-                }
-            } catch (e: Throwable) {
-                ui.post { building = false; toast("Lỗi: kiểm tra ảnh đã chọn") }
-            }
-        }.start()
     }
 
     private fun runVideo() {
