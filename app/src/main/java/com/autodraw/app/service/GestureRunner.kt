@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.autodraw.app.image.ImagePlanner
+import com.autodraw.app.image.ImageStore
+import com.autodraw.app.shizuku.ShizukuInput
 
 /** Một bước thao tác tự động. Toạ độ tính bằng pixel màn hình. */
 sealed class Step {
@@ -36,18 +38,6 @@ sealed class Step {
      * Không chụp được thì bấm tại [fallbackX].
      */
     data class NextTab(val y: Float, val fallbackX: Float) : Step()
-    /**
-     * Đổ màu có kiểm tra: chụp màn hình trước, bấm [fill], chụp lại. Nếu màu ở các điểm [watch]
-     * (nằm ngoài mảng cần đổ) bị đổi tức là sơn đã tràn: bấm [undo] để hoàn tác rồi chèn [fallback]
-     * (tô mảng đó bằng từng nét) vào đầu hàng đợi.
-     */
-    data class GuardedFill(
-        val fill: PointF,
-        val watch: List<PointF>,
-        val undo: PointF?,
-        /** Chỉ được tính khi sơn thật sự tràn (để bước chuẩn bị không bị chậm). */
-        val fallback: () -> List<Step>
-    ) : Step()
 }
 
 /** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
@@ -59,7 +49,6 @@ fun stepCostMs(step: Step, strokeScale: Float = 1f): Long = 80L + when (step) {
     is Step.Part -> 0L
     is Step.Load -> 0L
     is Step.NextTab -> 1500L
-    is Step.GuardedFill -> 1800L
 }
 
 /** 75 giây → "01:15"; từ 1 giờ trở lên → "1:02:03". */
@@ -121,10 +110,6 @@ class GestureRunner(private val service: AccessibilityService) {
     var colorDiffSum = 0
         private set
 
-    /** Số lần đổ màu bị tràn trong lượt này (đã hoàn tác và tô lại bằng nét). */
-    var fillLeaks = 0
-        private set
-
     private var queuedMs = 0L
     private var curCost = 0L
     private var curStartedAt = 0L
@@ -158,7 +143,6 @@ class GestureRunner(private val service: AccessibilityService) {
         colorChecks = 0
         colorMismatch = 0
         colorDiffSum = 0
-        fillLeaks = 0
         queuedMs = steps.sumOf { stepCostMs(it, strokeScale) }
         totalMs = queuedMs
         curCost = 0L
@@ -182,6 +166,7 @@ class GestureRunner(private val service: AccessibilityService) {
     /** Dừng khẩn cấp: xoá hàng đợi, bỏ qua kết quả của cử chỉ đang chạy. */
     fun stop() {
         generation++
+        ShizukuInput.cancel()
         queue.clear()
         queuedMs = 0L
         curCost = 0L
@@ -216,9 +201,8 @@ class GestureRunner(private val service: AccessibilityService) {
         when (step) {
             is Step.Wait -> handler.postDelayed({ onStepDone(gen, step, true) }, step.ms)
             is Step.CheckColor -> handler.postDelayed({ checkColor(step, gen) }, 400L)
-            is Step.Part -> handler.post { onStepDone(gen, step, true) }
+                        is Step.Part -> handler.post { onStepDone(gen, step, true) }
                         is Step.NextTab -> handler.postDelayed({ nextTab(step, gen, 0) }, 300L)
-            is Step.GuardedFill -> handler.postDelayed({ guardedFill(step, gen) }, 300L)
             is Step.Load -> {
                 val prov = partProvider
                 if (prov == null) {
@@ -237,99 +221,15 @@ class GestureRunner(private val service: AccessibilityService) {
                 }
             }
             is Step.Tap -> {
-                val path = Path().apply { moveTo(step.x, step.y) }
-                dispatch(step, gen, path, TAP_MS)
+                dispatch(step, gen, listOf(PointF(step.x, step.y)), TAP_MS)
             }
             is Step.Stroke -> {
                 val pts = step.points
                 if (pts.isEmpty()) {
                     handler.post { onStepDone(gen, step, true) }
                 } else {
-                    val path = Path().apply {
-                        moveTo(pts[0].x, pts[0].y)
-                        for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-                    }
-                                        dispatch(step, gen, path, step.durationMs.coerceAtLeast(1L))
+                    dispatch(step, gen, pts, step.durationMs.coerceAtLeast(1L))
                 }
-            }
-        }
-    }
-
-    /** Bấm một điểm rồi gọi [then] (dù xong hay bị huỷ). */
-    private fun tapThen(p: PointF, then: () -> Unit) {
-        val path = Path().apply { moveTo(p.x, p.y) }
-        dispatchThen(path, TAP_MS, then)
-    }
-
-    private fun colorAt(bmp: Bitmap, p: PointF): Int =
-        bmp.getPixel(p.x.toInt().coerceIn(0, bmp.width - 1), p.y.toInt().coerceIn(0, bmp.height - 1))
-
-    private fun colorDiff(a: Int, b: Int): Int =
-        Math.abs(Color.red(a) - Color.red(b)) + Math.abs(Color.green(a) - Color.green(b)) +
-            Math.abs(Color.blue(a) - Color.blue(b))
-
-    /** Xong bước đổ: nếu cần thì chèn các nét tô thay thế vào đầu hàng đợi. */
-    private fun finishFill(step: Step.GuardedFill, gen: Int, useFallback: Boolean) {
-        if (gen == generation && useFallback) {
-            val fb = try { step.fallback() } catch (e: Throwable) { emptyList() }
-            if (fb.isNotEmpty()) {
-                queue.addAll(0, fb)
-                val add = fb.sumOf { stepCostMs(it, strokeScale) }
-                queuedMs += add
-                totalMs += add
-            }
-        }
-        onStepDone(gen, step, true)
-    }
-
-    private fun guardedFill(step: Step.GuardedFill, gen: Int) {
-        val svc = service as? AutoDrawService
-        if (gen != generation) {
-            onStepDone(gen, step, true)
-            return
-        }
-        // Không chụp được màn hình (hoặc không có điểm canh): đổ như cũ, không kiểm tra.
-        if (svc == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R || step.watch.isEmpty()) {
-            tapThen(step.fill) { handler.postDelayed({ onStepDone(gen, step, true) }, 500L) }
-            return
-        }
-        svc.grabScreen { before ->
-            if (gen != generation) {
-                before?.recycle()
-                onStepDone(gen, step, true)
-                return@grabScreen
-            }
-            val base = before?.let { b -> IntArray(step.watch.size) { colorAt(b, step.watch[it]) } }
-            before?.recycle()
-            tapThen(step.fill) {
-                handler.postDelayed({
-                    svc.grabScreen { after ->
-                        if (gen != generation) {
-                            after?.recycle()
-                            onStepDone(gen, step, true)
-                            return@grabScreen
-                        }
-                        var leak = false
-                        if (after != null && base != null) {
-                            for (i in step.watch.indices) {
-                                if (colorDiff(colorAt(after, step.watch[i]), base[i]) > LEAK_TOLERANCE) leak = true
-                            }
-                        }
-                        after?.recycle()
-                        if (!leak) {
-                            onStepDone(gen, step, true)
-                            return@grabScreen
-                        }
-                        fillLeaks++
-                        val u = step.undo
-                        if (u != null) {
-                            // Hoàn tác nét đổ vừa rồi, rồi tô mảng này bằng từng nét.
-                            tapThen(u) { handler.postDelayed({ finishFill(step, gen, true) }, 700L) }
-                        } else {
-                            finishFill(step, gen, true)
-                        }
-                    }
-                }, 700L)
             }
         }
     }
@@ -361,8 +261,8 @@ class GestureRunner(private val service: AccessibilityService) {
                 right < 0 -> tapTab(step, gen, step.fallbackX)
                 right > w * 0.88f && attempt == 0 -> {
                     // Ô đang chọn sát mép phải: vuốt thanh tab sang trái cho lộ tab kế rồi dò lại.
-                    val path = Path().apply { moveTo(w * 0.85f, step.y); lineTo(w * 0.30f, step.y) }
-                    dispatchThen(path, 350L) { handler.postDelayed({ nextTab(step, gen, 1) }, 500L) }
+                    val swipe = listOf(PointF(w * 0.85f, step.y), PointF(w * 0.30f, step.y))
+                    dispatchThen(swipe, 350L) { handler.postDelayed({ nextTab(step, gen, 1) }, 500L) }
                 }
                 else -> tapTab(step, gen, Math.min(right + 45f, w * 0.94f))
             }
@@ -370,8 +270,7 @@ class GestureRunner(private val service: AccessibilityService) {
     }
 
     private fun tapTab(step: Step.NextTab, gen: Int, x: Float) {
-        val path = Path().apply { moveTo(x, step.y) }
-        dispatch(step, gen, path, TAP_MS)
+        dispatch(step, gen, listOf(PointF(x, step.y)), TAP_MS)
     }
 
     /** Cạnh phải của ô tab đang chọn (xanh dương) ở hàng [y]; -1 nếu không thấy. */
@@ -392,15 +291,35 @@ class GestureRunner(private val service: AccessibilityService) {
     }
 
     /** Phát một cử chỉ rồi gọi [then] (dù xong hay bị huỷ). */
-    private fun dispatchThen(path: Path, durationMs: Long, then: () -> Unit) {
+    private fun dispatchThen(points: List<PointF>, durationMs: Long, then: () -> Unit) {
+        send(points, durationMs) { then() }
+    }
+
+    /** Gửi qua Shizuku nếu đang bật và sẵn sàng; nếu không (hoặc bị lỗi) thì dùng Trợ năng. */
+    private fun send(points: List<PointF>, durationMs: Long, done: (Boolean) -> Unit) {
+        if (ImageStore.useShizuku(service) && ShizukuInput.ready) {
+            val gen = generation
+            ShizukuInput.gesture(points, durationMs) { ok ->
+                if (ok || gen != generation) done(ok) else sendAccessibility(points, durationMs, done)
+            }
+        } else {
+            sendAccessibility(points, durationMs, done)
+        }
+    }
+
+    private fun sendAccessibility(points: List<PointF>, durationMs: Long, done: (Boolean) -> Unit) {
+        val path = Path().apply {
+            moveTo(points[0].x, points[0].y)
+            for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
+        }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
             .build()
-        val ok = service.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) = then()
-            override fun onCancelled(gestureDescription: GestureDescription?) = then()
+        val accepted = service.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) = done(true)
+            override fun onCancelled(gestureDescription: GestureDescription?) = done(false)
         }, handler)
-        if (!ok) handler.post { then() }
+        if (!accepted) handler.post { done(false) }
     }
 
     private fun checkColor(step: Step.CheckColor, gen: Int) {
@@ -428,20 +347,8 @@ class GestureRunner(private val service: AccessibilityService) {
         }
     }
 
-    private fun dispatch(step: Step, gen: Int, path: Path, durationMs: Long) {
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
-            .build()
-        val accepted = service.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                onStepDone(gen, step, true)
-            }
-
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                onStepDone(gen, step, false)
-            }
-        }, handler)
-        if (!accepted) handler.post { onStepDone(gen, step, false) }
+    private fun dispatch(step: Step, gen: Int, points: List<PointF>, durationMs: Long) {
+        send(points, durationMs) { ok -> onStepDone(gen, step, ok) }
     }
 
     private fun onStepDone(gen: Int, step: Step, success: Boolean) {
@@ -494,7 +401,5 @@ class GestureRunner(private val service: AccessibilityService) {
         const val MAX_RETRIES = 10
         /** Tổng chênh lệch R+G+B (0..765) cho phép giữa màu mong muốn và màu đọc được. */
         const val COLOR_TOLERANCE = 90
-        /** Tổng chênh R+G+B ở một điểm canh để coi là sơn đã tràn tới đó. */
-        const val LEAK_TOLERANCE = 30
     }
 }
