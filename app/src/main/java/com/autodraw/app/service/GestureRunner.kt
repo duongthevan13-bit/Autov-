@@ -36,6 +36,18 @@ sealed class Step {
      * Không chụp được thì bấm tại [fallbackX].
      */
     data class NextTab(val y: Float, val fallbackX: Float) : Step()
+    /**
+     * Đổ màu có kiểm tra: chụp màn hình trước, bấm [fill], chụp lại. Nếu màu ở các điểm [watch]
+     * (nằm ngoài mảng cần đổ) bị đổi tức là sơn đã tràn: bấm [undo] để hoàn tác rồi chèn [fallback]
+     * (tô mảng đó bằng từng nét) vào đầu hàng đợi.
+     */
+    data class GuardedFill(
+        val fill: PointF,
+        val watch: List<PointF>,
+        val undo: PointF?,
+        /** Chỉ được tính khi sơn thật sự tràn (để bước chuẩn bị không bị chậm). */
+        val fallback: () -> List<Step>
+    ) : Step()
 }
 
 /** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
@@ -47,6 +59,7 @@ fun stepCostMs(step: Step, strokeScale: Float = 1f): Long = 80L + when (step) {
     is Step.Part -> 0L
     is Step.Load -> 0L
     is Step.NextTab -> 1500L
+    is Step.GuardedFill -> 1800L
 }
 
 /** 75 giây → "01:15"; từ 1 giờ trở lên → "1:02:03". */
@@ -108,6 +121,10 @@ class GestureRunner(private val service: AccessibilityService) {
     var colorDiffSum = 0
         private set
 
+    /** Số lần đổ màu bị tràn trong lượt này (đã hoàn tác và tô lại bằng nét). */
+    var fillLeaks = 0
+        private set
+
     private var queuedMs = 0L
     private var curCost = 0L
     private var curStartedAt = 0L
@@ -141,6 +158,7 @@ class GestureRunner(private val service: AccessibilityService) {
         colorChecks = 0
         colorMismatch = 0
         colorDiffSum = 0
+        fillLeaks = 0
         queuedMs = steps.sumOf { stepCostMs(it, strokeScale) }
         totalMs = queuedMs
         curCost = 0L
@@ -200,6 +218,7 @@ class GestureRunner(private val service: AccessibilityService) {
             is Step.CheckColor -> handler.postDelayed({ checkColor(step, gen) }, 400L)
             is Step.Part -> handler.post { onStepDone(gen, step, true) }
                         is Step.NextTab -> handler.postDelayed({ nextTab(step, gen, 0) }, 300L)
+            is Step.GuardedFill -> handler.postDelayed({ guardedFill(step, gen) }, 300L)
             is Step.Load -> {
                 val prov = partProvider
                 if (prov == null) {
@@ -230,8 +249,87 @@ class GestureRunner(private val service: AccessibilityService) {
                         moveTo(pts[0].x, pts[0].y)
                         for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
                     }
-                    dispatch(step, gen, path, step.durationMs.coerceAtLeast(1L))
+                                        dispatch(step, gen, path, step.durationMs.coerceAtLeast(1L))
                 }
+            }
+        }
+    }
+
+    /** Bấm một điểm rồi gọi [then] (dù xong hay bị huỷ). */
+    private fun tapThen(p: PointF, then: () -> Unit) {
+        val path = Path().apply { moveTo(p.x, p.y) }
+        dispatchThen(path, TAP_MS, then)
+    }
+
+    private fun colorAt(bmp: Bitmap, p: PointF): Int =
+        bmp.getPixel(p.x.toInt().coerceIn(0, bmp.width - 1), p.y.toInt().coerceIn(0, bmp.height - 1))
+
+    private fun colorDiff(a: Int, b: Int): Int =
+        Math.abs(Color.red(a) - Color.red(b)) + Math.abs(Color.green(a) - Color.green(b)) +
+            Math.abs(Color.blue(a) - Color.blue(b))
+
+    /** Xong bước đổ: nếu cần thì chèn các nét tô thay thế vào đầu hàng đợi. */
+    private fun finishFill(step: Step.GuardedFill, gen: Int, useFallback: Boolean) {
+        if (gen == generation && useFallback) {
+            val fb = try { step.fallback() } catch (e: Throwable) { emptyList() }
+            if (fb.isNotEmpty()) {
+                queue.addAll(0, fb)
+                val add = fb.sumOf { stepCostMs(it, strokeScale) }
+                queuedMs += add
+                totalMs += add
+            }
+        }
+        onStepDone(gen, step, true)
+    }
+
+    private fun guardedFill(step: Step.GuardedFill, gen: Int) {
+        val svc = service as? AutoDrawService
+        if (gen != generation) {
+            onStepDone(gen, step, true)
+            return
+        }
+        // Không chụp được màn hình (hoặc không có điểm canh): đổ như cũ, không kiểm tra.
+        if (svc == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R || step.watch.isEmpty()) {
+            tapThen(step.fill) { handler.postDelayed({ onStepDone(gen, step, true) }, 500L) }
+            return
+        }
+        svc.grabScreen { before ->
+            if (gen != generation) {
+                before?.recycle()
+                onStepDone(gen, step, true)
+                return@grabScreen
+            }
+            val base = before?.let { b -> IntArray(step.watch.size) { colorAt(b, step.watch[it]) } }
+            before?.recycle()
+            tapThen(step.fill) {
+                handler.postDelayed({
+                    svc.grabScreen { after ->
+                        if (gen != generation) {
+                            after?.recycle()
+                            onStepDone(gen, step, true)
+                            return@grabScreen
+                        }
+                        var leak = false
+                        if (after != null && base != null) {
+                            for (i in step.watch.indices) {
+                                if (colorDiff(colorAt(after, step.watch[i]), base[i]) > LEAK_TOLERANCE) leak = true
+                            }
+                        }
+                        after?.recycle()
+                        if (!leak) {
+                            onStepDone(gen, step, true)
+                            return@grabScreen
+                        }
+                        fillLeaks++
+                        val u = step.undo
+                        if (u != null) {
+                            // Hoàn tác nét đổ vừa rồi, rồi tô mảng này bằng từng nét.
+                            tapThen(u) { handler.postDelayed({ finishFill(step, gen, true) }, 700L) }
+                        } else {
+                            finishFill(step, gen, true)
+                        }
+                    }
+                }, 700L)
             }
         }
     }
@@ -396,5 +494,7 @@ class GestureRunner(private val service: AccessibilityService) {
         const val MAX_RETRIES = 10
         /** Tổng chênh lệch R+G+B (0..765) cho phép giữa màu mong muốn và màu đọc được. */
         const val COLOR_TOLERANCE = 90
+        /** Tổng chênh R+G+B ở một điểm canh để coi là sơn đã tràn tới đó. */
+        const val LEAK_TOLERANCE = 30
     }
 }
