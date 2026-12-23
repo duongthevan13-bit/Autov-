@@ -84,10 +84,10 @@ object FillDraw {
 
         DrawPlan.forcePen = PEN
         try {
-            for (r in regions) {
+            for ((n, r) in regions.withIndex()) {
                 val col = plan.colors.first { it.rgb == r.rgb }
                 val dummy = listOf(ImagePlanner.Seg(0, 0, 0))
-                tap(pen.x * w, pen.y * h)
+                if (n > 0) tap(pen.x * w, pen.y * h)
                 // Chỉ lấy phần chọn bút và chỉnh màu, bỏ nét mẫu.
                 out.addAll(paint(listOf(ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, dummy)))
                     .filterNot { it is Step.Stroke && it.seg != null })
@@ -115,7 +115,7 @@ object FillDraw {
                 }
                 if (segs.isEmpty()) null else ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, segs)
             }
-            tap(pen.x * w, pen.y * h)
+            if (regions.isNotEmpty()) tap(pen.x * w, pen.y * h)
             out.addAll(paint(rest))
         } finally {
             DrawPlan.forcePen = -1
