@@ -1,0 +1,151 @@
+package com.autodraw.app.service
+
+import android.content.Context
+import android.graphics.PointF
+import android.graphics.RectF
+import com.autodraw.app.config.Calibration
+import com.autodraw.app.config.REF_W
+import com.autodraw.app.config.Target
+import com.autodraw.app.image.ImagePlanner
+import com.autodraw.app.image.ImageStore
+
+/** Mảng lớn: vẽ khung kín cùng màu rồi đổ. Chi tiết nhỏ: tô nét sau cùng. */
+object FillDraw {
+    private const val PEN = 1 // bút thứ 2
+    private const val ROWS = 200
+    private const val MIN_CELLS = 60
+
+    private class Region(val rgb: Int, val path: List<Int>, val inside: Int, val box: Int)
+
+    // Thuận kim đồng hồ: Đ, ĐN, N, TN, T, TB, B, ĐB
+    private val DX = intArrayOf(1, 1, 0, -1, -1, -1, 0, 1)
+    private val DY = intArrayOf(0, 1, 1, 1, 0, -1, -1, -1)
+
+    fun steps(ctx: Context, cal: Calibration, w: Int, h: Int): List<Step> {
+        val c = cal.canvas()
+        val canvas = RectF(c.left * w, c.top * h, c.right * w, c.bottom * h)
+        val src = ImageStore.load(ctx) ?: error("Chưa chọn ảnh")
+        val plan = ImagePlanner.plan(
+            src, canvas.width() / canvas.height(), ImageStore.detail(ctx), ROWS, ImagePlanner.FIT_WHOLE,
+            ImagePlanner.isDarkBackground(src), false, ImageStore.maxRamMb(ctx), smart = 1
+        )
+        val gw = plan.gridW
+        val gh = plan.gridH
+        val grid = IntArray(gw * gh)
+        for (col in plan.colors) for (s in col.segs) for (x in s.x0..s.x1) grid[s.row * gw + x] = col.rgb
+
+        val seen = BooleanArray(gw * gh)
+        val filled = BooleanArray(gw * gh)
+        val regions = ArrayList<Region>()
+        for (start in grid.indices) {
+            val rgb = grid[start]
+            if (rgb == 0 || seen[start]) continue
+            val cells = hashSetOf(start)
+            val todo = arrayListOf(start)
+            seen[start] = true
+            while (todo.isNotEmpty()) {
+                val i = todo.removeAt(todo.lastIndex)
+                for (d in 0 until 8 step 2) {
+                    val x = i % gw + DX[d]
+                    val y = i / gw + DY[d]
+                    if (x !in 0 until gw || y !in 0 until gh) continue
+                    val j = y * gw + x
+                    if (!seen[j] && grid[j] == rgb) { seen[j] = true; cells.add(j); todo.add(j) }
+                }
+            }
+            if (cells.size < MIN_CELLS) continue
+            // Điểm đổ phải cách mép ít nhất 2 ô.
+            val inside = cells.firstOrNull { i ->
+                (-2..2).all { dy -> (-2..2).all { dx -> i % gw + dx in 0 until gw && (i + dy * gw + dx) in cells } }
+            } ?: continue
+            for (i in cells) filled[i] = true
+            val bw = cells.maxOf { it % gw } - cells.minOf { it % gw } + 1
+            val bh = cells.maxOf { it / gw } - cells.minOf { it / gw } + 1
+            regions.add(Region(rgb, outline(cells, start, gw), inside, bw * bh))
+        }
+        // Mảng bao ngoài đổ trước, mảng nằm trong đổ sau.
+        regions.sortByDescending { it.box }
+
+        fun point(i: Int) = PointF(
+            canvas.left + (i % gw + 0.5f) * canvas.width() / gw,
+            canvas.top + (i / gw + 0.5f) * canvas.height() / gh
+        )
+
+        val state = FloatArray(4)
+        val out = ArrayList<Step>()
+        val pen = cal.point(Target.TOOL_PEN)
+        fun tap(x: Float, y: Float) {
+            out.add(Step.Tap(x, y))
+            out.add(Step.Wait(600))
+        }
+        fun paint(colors: List<ImagePlanner.PlannedColor>) = DrawPlan.toSteps(
+            ImagePlanner.Plan(gw, gh, colors, plan.preview), cal, w, h, canvas, false, ImageStore.brushMaxPx(ctx), state
+        )
+
+        DrawPlan.forcePen = PEN
+        try {
+            for (r in regions) {
+                val col = plan.colors.first { it.rgb == r.rgb }
+                val dummy = listOf(ImagePlanner.Seg(0, 0, 0))
+                tap(pen.x * w, pen.y * h)
+                // Chỉ lấy phần chọn bút và chỉnh màu, bỏ nét mẫu.
+                out.addAll(paint(listOf(ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, dummy)))
+                    .filterNot { it is Step.Stroke && it.seg != null })
+                // Đi hết khung rồi đi lố thêm vài ô để chắc chắn khép kín.
+                val pts = (r.path + r.path.take(4)).map { point(it) }
+                var len = 0f
+                for (k in 1 until pts.size) len += PointF.length(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y)
+                out.add(Step.Stroke(pts, (200 + len * 2f).toLong(), dummy[0], r.rgb))
+                tap(447f / REF_W * w, pen.y * h) // thùng sơn
+                val p = point(r.inside)
+                tap(p.x, p.y)
+            }
+            val rest = plan.colors.mapNotNull { col ->
+                val segs = ArrayList<ImagePlanner.Seg>()
+                for (row in 0 until gh) {
+                    var x = 0
+                    while (x < gw) {
+                        fun need(e: Int) = grid[row * gw + e] == col.rgb && !filled[row * gw + e]
+                        if (!need(x)) { x++; continue }
+                        var e = x
+                        while (e + 1 < gw && need(e + 1)) e++
+                        segs.add(ImagePlanner.Seg(row, x, e))
+                        x = e + 1
+                    }
+                }
+                if (segs.isEmpty()) null else ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, segs)
+            }
+            tap(pen.x * w, pen.y * h)
+            out.addAll(paint(rest))
+        } finally {
+            DrawPlan.forcePen = -1
+        }
+        return out
+    }
+
+    /** Dò đường bao ngoài (Moore); [start] là ô trên cùng bên trái của mảng. */
+    private fun outline(cells: Set<Int>, start: Int, gw: Int): List<Int> {
+        val path = arrayListOf(start)
+        var p = start
+        var dir = 0
+        var first = -1
+        repeat(cells.size * 4 + 8) {
+            var moved = false
+            for (k in 0 until 8) {
+                val d = (dir + 6 + k) % 8
+                val x = p % gw + DX[d]
+                val j = p + DY[d] * gw + DX[d]
+                if (x !in 0 until gw || j !in cells) continue
+                if (p == start && d == first) return path
+                if (first < 0) first = d
+                p = j
+                dir = d
+                path.add(j)
+                moved = true
+                break
+            }
+            if (!moved) return path
+        }
+        return path
+    }
+}
