@@ -23,6 +23,7 @@ class AutoDrawService : AccessibilityService() {
         val r = GestureRunner(this)
         runner = r
         overlay = OverlayController(this, r)
+        if (com.autodraw.app.image.ImageStore.useShizuku(this)) com.autodraw.app.shizuku.ShizukuInput.connect(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
