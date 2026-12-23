@@ -66,7 +66,10 @@ enum class Target(
     LAYER_OPACITY_MAX("Mờ+", "Thanh Độ mờ lớp: đầu phải (100%)", 584f, 1157f, Group.LAYERS),
 
     /** Chạm vào vùng trống (tối, không phải canvas) để đóng popup khi bấm lại icon không đóng được. */
-    CLOSE_EMPTY("Đóng", "Vùng trống để đóng bảng/popup", 50f, 250f, Group.COLOR, Group.LAYERS);
+    CLOSE_EMPTY("Đóng", "Vùng trống để đóng bảng/popup", 50f, 250f, Group.COLOR, Group.LAYERS),
+
+    /** Nút hoàn tác (mũi tên cong sang trái) ở thanh trên cùng; dùng để gỡ nét đổ màu bị tràn. */
+    UNDO("↶", "Nút hoàn tác (mũi tên cong trái, thanh trên cùng)", 312f, 122f, Group.TOOLS);
 
     val groups: Set<Group> = groupsIn.toSet()
     val defaultFx: Float = refX / REF_W
