@@ -42,6 +42,8 @@ object DrawPlan {
      */
     private const val LINE_PEN = 0
     private const val FILL_PEN = 1
+    /** >= 0: ép dùng loại bút này (chế độ khung + đổ màu). */
+    var forcePen = -1
     private const val PIXEL_PEN = 2 // bút thứ 3 trong game
     /** Vị trí số 5 trên thanh cỡ cọ, tính theo tỉ lệ từ đầu trái sang đầu phải. */
     private const val PIXEL_SIZE_F = 0.103f
@@ -201,9 +203,8 @@ object DrawPlan {
         val maxPx = max(brushMaxPx.toFloat(), 4f)
         fun fracOf(d: Float) = ((d - BRUSH_MIN_PX) / (maxPx - BRUSH_MIN_PX)).coerceIn(0f, 1f)
         fun diaOf(f: Float) = BRUSH_MIN_PX + f * (maxPx - BRUSH_MIN_PX)
-
         // Cỡ cọ nhỏ: vừa một hàng, dư 10% để các hàng liền kề không hở. Cỡ cọ to: phủ k hàng một nét.
-                val fineF = fracOf(cellH * 1.1f)
+        val fineF = fracOf(cellH * 1.1f)
         val fineD = diaOf(fineF)
         val k = min(((gh / 32).coerceIn(2, 5)), floor(maxPx / cellH).toInt())
         val thickF = fracOf(k * cellH)
@@ -303,7 +304,7 @@ object DrawPlan {
 
             if (!auto) {
                 // Màu tối = nét viền: bút thứ 1; các màu còn lại tô bằng bút thứ 2.
-                val want = LINE_PEN // vẽ tranh chỉ dùng bút thứ 1
+                val want = if (forcePen >= 0) forcePen else LINE_PEN
                 if (want != penMode) {
                     selectPen(want)
                     penMode = want
