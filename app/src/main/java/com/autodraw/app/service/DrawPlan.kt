@@ -204,7 +204,7 @@ object DrawPlan {
         fun fracOf(d: Float) = ((d - BRUSH_MIN_PX) / (maxPx - BRUSH_MIN_PX)).coerceIn(0f, 1f)
         fun diaOf(f: Float) = BRUSH_MIN_PX + f * (maxPx - BRUSH_MIN_PX)
         // Cỡ cọ nhỏ: vừa một hàng, dư 10% để các hàng liền kề không hở. Cỡ cọ to: phủ k hàng một nét.
-        val fineF = fracOf(cellH * 1.1f)
+                val fineF = fracOf(cellH * 1.1f)
         val fineD = diaOf(fineF)
         val k = min(((gh / 32).coerceIn(2, 5)), floor(maxPx / cellH).toInt())
         val thickF = fracOf(k * cellH)
@@ -401,6 +401,7 @@ object DrawPlan {
             is Step.Part -> 0L
             is Step.Load -> 0L
             is Step.NextTab -> 1500L
+            is Step.GuardedFill -> 1800L
         } + 80L
     }
 
