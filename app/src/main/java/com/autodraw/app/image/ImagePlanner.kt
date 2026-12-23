@@ -110,7 +110,7 @@ object ImagePlanner {
         s in 0.008f..0.055f && v >= 0.9f && h in 265f..310f
 
     /** Khoảng cách Lab dưới mức này thì hai cụm màu được gộp làm một. */
-    const val MERGE_LAB_DIST = 6.5f
+    const val MERGE_LAB_DIST = 3.5f
 
     const val MAX_COLORS = 128
     const val MAX_GRID_W = 1200
@@ -358,14 +358,14 @@ object ImagePlanner {
         if (smartLevel >= ImageAnalyzer.ENHANCE) {
             ImageAnalyzer.enhance(r, g, b, gw, gh, paperPx)
         }
-        
+
         if (hq) {
                         ImageFilters.sharpen(r, g, b, gw, gh, 0.45f)
             for (i in 0 until n) {
                 lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
             }
         }
-
+        
         for (i in 0 until n) {
             lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
         }
@@ -373,6 +373,20 @@ object ImagePlanner {
             if (smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper)
                 ImageAnalyzer.edgeMask(lum, gw, gh, noEdge)
             else null
+
+        // Mép giữa ảnh và phần đệm trống của khung không phải nét viền của tranh.
+        if (edge != null && fit == FIT_WHOLE) {
+            val k = minOf(gw.toFloat() / src.width, gh.toFloat() / src.height)
+            val left = (gw - src.width * k) / 2f
+            val top = (gh - src.height * k) / 2f
+            for (i in 0 until n) {
+                val x = i % gw
+                val y = i / gw
+                val nearSide = left >= 1f && (x < left + 3f || x > gw - left - 4f)
+                val nearEnd = top >= 1f && (y < top + 3f || y > gh - top - 4f)
+                if (nearSide || nearEnd) edge[i] = false
+            }
+        }
 
         val f0: FloatArray
         val f1: FloatArray
