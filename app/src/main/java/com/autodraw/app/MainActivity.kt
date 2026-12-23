@@ -245,6 +245,11 @@ class MainActivity : Activity() {
             }
         }
 
+        settings.addView(android.widget.CheckBox(this).apply {
+            text = "Vẽ khung rồi đổ màu (bút thứ 2)"
+            isChecked = ImageStore.fillMode(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> ImageStore.setFillMode(this@MainActivity, on) }
+        })
         settings.addView(text("Phân tích ảnh thông minh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
         settings.addView(text("Tự cân sáng, tăng tương phản và vẽ viền đen cho nét rõ hơn.", 11f, false, muted))
         val smartSpinner = Spinner(this).apply {
@@ -363,9 +368,9 @@ class MainActivity : Activity() {
                     refreshPreview()
                 }
             }
-        }
+                    }
         progLabel = text("", 13f)
-                        settings.addView(progLabel)
+                settings.addView(progLabel)
         val progressiveBar = SeekBar(this).apply {
             max = ImageStore.maxProgressive(this@MainActivity)
             progress = ImageStore.progressive(this@MainActivity)
