@@ -12,7 +12,7 @@ import com.autodraw.app.image.ImageStore
 /** Mảng lớn: vẽ khung kín cùng màu rồi đổ. Chi tiết nhỏ: tô nét sau cùng. */
 object FillDraw {
     private const val PEN = 1 // bút thứ 2
-    private const val ROWS = 200
+    private const val ROWS = 240
     private const val MIN_CELLS = 60
 
     private class Region(val rgb: Int, val path: List<Int>, val inside: Int, val box: Int)
@@ -58,10 +58,22 @@ object FillDraw {
             val inside = cells.firstOrNull { i ->
                 (-2..2).all { dy -> (-2..2).all { dx -> i % gw + dx in 0 until gw && (i + dy * gw + dx) in cells } }
             } ?: continue
-            for (i in cells) filled[i] = true
+            // Kết hợp hai cách: chỉ coi phần ruột là do đổ màu; dải mép 2 ô vẫn tô từng hàng cho sắc nét.
+            for (i in cells) {
+                filled[i] = (-2..2).all { dy ->
+                    (-2..2).all { dx -> i % gw + dx in 0 until gw && (i + dy * gw + dx) in cells }
+                }
+            }
             val bw = cells.maxOf { it % gw } - cells.minOf { it % gw } + 1
             val bh = cells.maxOf { it / gw } - cells.minOf { it / gw } + 1
-            regions.add(Region(rgb, outline(cells, start, gw), inside, bw * bh))
+            // Nới khung ra 1 ô để hai mảng kề nhau chồng mép, không còn khe trắng.
+            val wide = HashSet(cells)
+            for (i in cells) for (d in 0 until 8 step 2) {
+                val x = i % gw + DX[d]
+                val y = i / gw + DY[d]
+                if (x in 0 until gw && y in 0 until gh) wide.add(y * gw + x)
+            }
+            regions.add(Region(rgb, outline(wide, wide.minOf { it }, gw), inside, bw * bh))
         }
         // Mảng bao ngoài đổ trước, mảng nằm trong đổ sau.
         regions.sortByDescending { it.box }
@@ -116,7 +128,25 @@ object FillDraw {
                 if (segs.isEmpty()) null else ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, segs)
             }
             if (regions.isNotEmpty()) tap(pen.x * w, pen.y * h)
-            out.addAll(paint(rest))
+            // Chi tiết nhỏ tô hai lượt, lệch nửa hàng, để nét không bị đứt sọc.
+            val half = canvas.height() / gh / 2f
+            for (step in paint(rest)) {
+                out.add(step)
+                if (step is Step.Stroke && step.seg != null) {
+                    out.add(step.copy(points = step.points.map { PointF(it.x, it.y + half) }))
+                }
+            }
+            // Đang bật "viền nét": vẽ viền cong liền mạch sau cùng.
+            if (ImageStore.smart(ctx) >= 2) {
+                val lines = ImagePlanner.plan(
+                    src, canvas.width() / canvas.height(), ImageStore.detail(ctx), ROWS, ImagePlanner.FIT_WHOLE,
+                    ImagePlanner.isDarkBackground(src), false, ImageStore.maxRamMb(ctx), smart = 2
+                )
+                out.addAll(DrawPlan.toSteps(
+                    ImagePlanner.Plan(lines.gridW, lines.gridH, lines.colors.filter { it.isOutline }, lines.preview),
+                    cal, w, h, canvas, false, ImageStore.brushMaxPx(ctx), state
+                ))
+            }
         } finally {
             DrawPlan.forcePen = -1
         }
