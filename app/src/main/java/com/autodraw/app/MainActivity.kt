@@ -36,6 +36,7 @@ import com.autodraw.app.service.BodyKind
 import com.autodraw.app.service.BodyPlanner
 import com.autodraw.app.service.DrawPlan
 import com.autodraw.app.service.VideoFrames
+import com.autodraw.app.overlay.onNewPicture
 import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.formatDuration
 import java.text.SimpleDateFormat
@@ -359,12 +360,12 @@ class MainActivity : Activity() {
                         bar.progress = ImageStore.progressive(this@MainActivity)
                     }
                     updateProgLabel()
-                                        refreshPreview()
+                    refreshPreview()
                 }
             }
         }
         progLabel = text("", 13f)
-                settings.addView(progLabel)
+                        settings.addView(progLabel)
         val progressiveBar = SeekBar(this).apply {
             max = ImageStore.maxProgressive(this@MainActivity)
             progress = ImageStore.progressive(this@MainActivity)
@@ -464,7 +465,10 @@ class MainActivity : Activity() {
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         if (requestCode == VideoFrames.REQ) {
-            VideoFrames.choose(this, uri) { info.text = it }
+            VideoFrames.choose(this, uri) {
+                info.text = it
+                if (VideoFrames.has(this)) { onNewPicture?.invoke(); refreshPreview() }
+            }
             return
         }
         if (requestCode != REQ_IMAGE) return
@@ -475,13 +479,21 @@ class MainActivity : Activity() {
             val slot = pendingSlot
             val ok = if (slot == null) ImageStore.save(ctx, uri) else ImageStore.save(ctx, uri, slot)
             runOnUiThread {
-                if (ok) { styleKindBtns(); refreshPreview() } else info.text = "Không đọc được ảnh này."
+                if (ok) { onNewPicture?.invoke(); styleKindBtns(); refreshPreview() } else info.text = "Không đọc được ảnh này."
             }
         }.start()
     }
 
     /** Xử lý ảnh đã chọn ở luồng nền và hiện bản gom màu + số nét + thời gian ước tính. */
     private fun refreshPreview() {
+        if (ImageStore.bodyMode(this) == 0 && VideoFrames.has(this)) {
+            planVersion++ // bỏ kết quả xem trước ảnh đang chạy dở
+            session = null
+            bodySession = null
+            preview.setImageBitmap(ImageStore.load(this, "frame_0.png"))
+            info.text = "Đã chọn video: 3 khung hình. Bấm \"Vẽ\" trên bảng nổi."
+            return
+        }
         updateProgLabel()
         val ctx = applicationContext
         val my = ++planVersion
