@@ -89,7 +89,7 @@ object ImageAnalyzer {
 
         // Kéo giãn nhẹ nếu ảnh bị xám, rồi gamma để sáng hơn (vùng tối được nâng nhiều hơn vùng sáng).
         val gain = if (range in 40f..235f) min(255f / range, 1.25f) else 1f
-        val base = if (gain > 1f) lo else 0f
+        val base = if (gain > 1f) max(0f, hi - 255f / gain) else 0f // giữ trắng vẫn là trắng
         var gamma = 0.9f
         if (meanLum in 0.05f..0.33f) {
             gamma = min(gamma, (ln(0.42f) / ln(meanLum)).coerceIn(0.6f, 1f))
