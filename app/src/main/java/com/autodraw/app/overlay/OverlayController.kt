@@ -40,6 +40,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** MainActivity gọi khi người dùng vừa chọn ảnh hoặc video mới. */
+var onNewPicture: (() -> Unit)? = null
+
 /**
  * Quản lý bảng điều khiển nổi và lớp phủ căn chỉnh, gắn trực tiếp vào AccessibilityService
  * (TYPE_ACCESSIBILITY_OVERLAY nên không cần quyền "Hiển thị trên ứng dụng khác").
@@ -96,6 +99,14 @@ class OverlayController(
     // ---------- hiển thị / ẩn ----------
 
     fun show() {
+        // Chọn ảnh hoặc video mới thì xoá dòng "Hoàn thành/Đã dừng" của lượt trước.
+        onNewPicture = {
+            if (runner.state == GestureRunner.State.IDLE) {
+                endedFinished = null
+                elapsedMs = 0L
+                refreshState()
+            }
+        }
         if (panel != null) return
         val v = buildPanel()
         val lp = WindowManager.LayoutParams(
@@ -383,13 +394,13 @@ class OverlayController(
             orientation = LinearLayout.HORIZONTAL
             background = rounded(0xE6212121.toInt(), 14)
             setPadding(dpi(4), dpi(4), dpi(4), dpi(4))
-            addView(button("⏸") { runner.pause() })
+                        addView(button("⏸") { runner.pause() })
             addView(button("⏹ Dừng") { stopRun() })
         }
         val (w, h) = screenSize()
         val (x, y) = safeBarPos(w, h, dpi(150), dpi(52))
         val lp = WindowManager.LayoutParams(
-                        WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
