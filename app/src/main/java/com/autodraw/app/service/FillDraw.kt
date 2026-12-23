@@ -15,7 +15,19 @@ object FillDraw {
     private const val ROWS = 240
     private const val MIN_CELLS = 60
 
-    private class Region(val rgb: Int, val path: List<Int>, val inside: Int, val box: Int)
+    private class Region(
+        val rgb: Int,
+        val path: List<Int>,
+        val inside: Int,
+        val box: Int,
+        /** Các ô của mảng (không nới). */
+        val cells: Set<Int>,
+        /** Các ô của mảng đã nới 1 ô: vùng khung vẽ phủ tới. */
+        val wide: Set<Int>
+    )
+
+    /** Số điểm canh ngoài mảng dùng để phát hiện sơn tràn. */
+    private const val WATCH_POINTS = 10
 
     // Thuận kim đồng hồ: Đ, ĐN, N, TN, T, TB, B, ĐB
     private val DX = intArrayOf(1, 1, 0, -1, -1, -1, 0, 1)
@@ -73,7 +85,7 @@ object FillDraw {
                 val y = i / gw + DY[d]
                 if (x in 0 until gw && y in 0 until gh) wide.add(y * gw + x)
             }
-            regions.add(Region(rgb, outline(wide, wide.minOf { it }, gw), inside, bw * bh))
+            regions.add(Region(rgb, outline(wide, wide.minOf { it }, gw), inside, bw * bh, cells, wide))
         }
         // Mảng bao ngoài đổ trước, mảng nằm trong đổ sau.
         regions.sortByDescending { it.box }
@@ -90,9 +102,53 @@ object FillDraw {
             out.add(Step.Tap(x, y))
             out.add(Step.Wait(600))
         }
-        fun paint(colors: List<ImagePlanner.PlannedColor>) = DrawPlan.toSteps(
-            ImagePlanner.Plan(gw, gh, colors, plan.preview), cal, w, h, canvas, false, ImageStore.brushMaxPx(ctx), state
+        fun paint(colors: List<ImagePlanner.PlannedColor>, st: FloatArray = state) = DrawPlan.toSteps(
+            ImagePlanner.Plan(gw, gh, colors, plan.preview), cal, w, h, canvas, false, ImageStore.brushMaxPx(ctx), st
         )
+        val undo = cal.point(Target.UNDO)
+        val undoPt = PointF(undo.x * w, undo.y * h)
+        // Các ô đã được tô xong (khung đã đổ); điểm canh chỉ lấy ở ô còn trống để thấy được sơn tràn.
+        val done = BooleanArray(gw * gh)
+
+        /** Chọn vài điểm trải đều ở chỗ còn trống và nằm ngoài mảng [r]. */
+        fun watchPoints(r: Region): List<PointF> {
+            val total = gw * gh
+            val stride = maxOf(1, total / (WATCH_POINTS * 6))
+            val list = ArrayList<PointF>()
+            var i = stride / 2
+            while (i < total && list.size < WATCH_POINTS) {
+                if (!done[i] && i !in r.wide) list.add(point(i))
+                i += stride
+            }
+            return list
+        }
+
+        /** Tô thay thế phần ruột của mảng [r] bằng từng nét (dùng khi sơn tràn và đã hoàn tác). */
+        fun fallbackFor(r: Region, col: ImagePlanner.PlannedColor, st0: FloatArray): List<Step> {
+            val segs = ArrayList<ImagePlanner.Seg>()
+            for (row in 0 until gh) {
+                var x = 0
+                while (x < gw) {
+                    if (!(filled[row * gw + x] && (row * gw + x) in r.cells)) { x++; continue }
+                    var e = x
+                    while (e + 1 < gw && filled[row * gw + e + 1] && (row * gw + e + 1) in r.cells) e++
+                    segs.add(ImagePlanner.Seg(row, x, e))
+                    x = e + 1
+                }
+            }
+            if (segs.isEmpty()) return emptyList()
+            val out2 = ArrayList<Step>()
+            out2.add(Step.Tap(pen.x * w, pen.y * h))
+            out2.add(Step.Wait(600))
+            val half2 = canvas.height() / gh / 2f
+            for (st in paint(listOf(ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, segs)), st0)) {
+                out2.add(st)
+                if (st is Step.Stroke && st.seg != null) {
+                    out2.add(st.copy(points = st.points.map { PointF(it.x, it.y + half2) }))
+                }
+            }
+            return out2
+        }
 
         DrawPlan.forcePen = PEN
         try {
@@ -107,10 +163,22 @@ object FillDraw {
                 val pts = (r.path + r.path.take(4)).map { point(it) }
                 var len = 0f
                 for (k in 1 until pts.size) len += PointF.length(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y)
-                out.add(Step.Stroke(pts, (200 + len * 2f).toLong(), dummy[0], r.rgb))
+                val frame = Step.Stroke(pts, (200 + len * 2f).toLong(), dummy[0], r.rgb)
+                // Vẽ khung hai lượt cho chắc khép kín: chỉ cần hở một khe là sơn tràn cả tranh.
+                out.add(frame)
+                out.add(frame)
                 tap(447f / REF_W * w, pen.y * h) // thùng sơn
                 val p = point(r.inside)
-                tap(p.x, p.y)
+                // Đổ có kiểm tra: tràn thì tự hoàn tác và tô mảng này bằng nét.
+                val snap = state.copyOf() // trạng thái màu/bút tại thời điểm này, dùng khi phải tô thay thế
+                out.add(
+                    Step.GuardedFill(PointF(p.x, p.y), watchPoints(r), undoPt) {
+                        val prev = DrawPlan.forcePen
+                        DrawPlan.forcePen = PEN
+                        try { fallbackFor(r, col, snap) } finally { DrawPlan.forcePen = prev }
+                    }
+                )
+                for (i in r.wide) done[i] = true
             }
             val rest = plan.colors.mapNotNull { col ->
                 val segs = ArrayList<ImagePlanner.Seg>()
