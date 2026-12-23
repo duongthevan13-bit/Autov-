@@ -35,6 +35,7 @@ import com.autodraw.app.service.AutoDrawService
 import com.autodraw.app.service.BodyKind
 import com.autodraw.app.service.BodyPlanner
 import com.autodraw.app.service.DrawPlan
+import com.autodraw.app.service.VideoFrames
 import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.formatDuration
 import java.text.SimpleDateFormat
@@ -162,6 +163,13 @@ class MainActivity : Activity() {
             }
             startActivityForResult(Intent.createChooser(i, "Chọn ảnh"), REQ_IMAGE)
         }.also { pickBtn = it })
+        column.addView(stepBtn("▶", "Chọn video (3 giây)", true) {
+            val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "video/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            startActivityForResult(Intent.createChooser(i, "Chọn video"), VideoFrames.REQ)
+        })
         // Thẻ cài đặt: chỉ còn Progressive (các mục khác đã cố định).
         val settings = card()
         settings.addView(text("Cài đặt vẽ", 16f, true))
@@ -210,13 +218,13 @@ class MainActivity : Activity() {
         settings.addView(text("Bộ lọc ảnh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
         settings.addView(text("Áp dụng đồng nhất cho ảnh xem trước và ảnh dùng để vẽ.", 11f, false, muted))
         // Các mục Pixel nằm cuối danh sách, sau các bộ lọc ảnh.
-        val grids = intArrayOf(32, 64, 128)
+        val grids = intArrayOf(200)
         val presets = ImageFilters.PRESET_NAMES.size
         val filterSpinner = Spinner(this).apply {
             val adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_item,
-                ImageFilters.PRESET_NAMES.toList() + grids.map { "Vẽ pixel $it ô" }
+                ImageFilters.PRESET_NAMES.toList() + grids.map { "Vẽ pixel $it px" }
             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             this.adapter = adapter
             val pixel = grids.indexOf(ImageStore.pixelGrid(this@MainActivity))
@@ -351,8 +359,8 @@ class MainActivity : Activity() {
                         bar.progress = ImageStore.progressive(this@MainActivity)
                     }
                     updateProgLabel()
-                    refreshPreview()
-                                    }
+                                        refreshPreview()
+                }
             }
         }
         progLabel = text("", 13f)
@@ -453,8 +461,14 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQ_IMAGE || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        if (requestCode == VideoFrames.REQ) {
+            VideoFrames.choose(this, uri) { info.text = it }
+            return
+        }
+        if (requestCode != REQ_IMAGE) return
+        if (pendingSlot == null) VideoFrames.clear(this) // chọn ảnh thì thôi vẽ video
         info.text = "Đang đọc ảnh…"
         val ctx = applicationContext
         Thread {
