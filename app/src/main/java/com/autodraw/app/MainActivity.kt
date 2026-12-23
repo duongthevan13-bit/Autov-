@@ -32,6 +32,7 @@ import com.autodraw.app.image.ImagePlanner
 import com.autodraw.app.image.ImageStore
 import com.autodraw.app.image.SubjectMask
 import com.autodraw.app.service.AutoDrawService
+import com.autodraw.app.shizuku.ShizukuInput
 import com.autodraw.app.service.BodyKind
 import com.autodraw.app.service.BodyPlanner
 import com.autodraw.app.service.DrawPlan
@@ -246,9 +247,14 @@ class MainActivity : Activity() {
         }
 
         settings.addView(android.widget.CheckBox(this).apply {
-            text = "Vẽ khung rồi đổ màu (bút thứ 2)"
-            isChecked = ImageStore.fillMode(this@MainActivity)
-            setOnCheckedChangeListener { _, on -> ImageStore.setFillMode(this@MainActivity, on) }
+            text = "Vẽ bằng Shizuku / Shizuku Next"
+            isChecked = ImageStore.useShizuku(this@MainActivity)
+            setOnCheckedChangeListener { _, on ->
+                ImageStore.setUseShizuku(this@MainActivity, on)
+                if (on) ShizukuInput.connect(this@MainActivity) { msg ->
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
         })
         settings.addView(text("Phân tích ảnh thông minh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
         settings.addView(text("Tự cân sáng, tăng tương phản và vẽ viền đen cho nét rõ hơn.", 11f, false, muted))
@@ -365,7 +371,7 @@ class MainActivity : Activity() {
                         bar.progress = ImageStore.progressive(this@MainActivity)
                     }
                     updateProgLabel()
-                    refreshPreview()
+                                        refreshPreview()
                 }
             }
                     }
@@ -438,7 +444,8 @@ class MainActivity : Activity() {
                 "• Progressive: số hàng của lưới vẽ; càng cao càng nét nhưng càng lâu. 0 = tự động.\n" +
                 "• Nền bỏ đi (không vẽ) = màu tím rất nhạt độ đậm 1–5%, ví dụ #FCF9FD. Muốn bỏ nền nào thì tô nền đó đúng màu này (hoặc dùng PNG nền trong suốt). Màu trắng sẽ được vẽ.\n" +
                 "• Viết liền: các đoạn cùng màu nằm cạnh nhau được vẽ bằng một nét liền; bút chỉ nhấc lên khi đổi màu hoặc hết đường nối.\n" +
-                "• Hai loại bút: màu tối (nét viền, lông mi, đường nét khó) vẽ bằng loại bút thứ 1; các màu phủ diện tích vẽ bằng loại bút thứ 2 (trong hàng 7 loại bút của HiPaint). Bắt đầu hãy để HiPaint đang chọn bút thứ 1. Nếu app bấm sai loại bút, căn lại hai điểm Cọ1 và Cọ7 ở nhóm Căn: Công cụ.\n" +
+                "• Bút vẽ: app vẽ bằng loại bút thứ 1 trong hàng 7 loại bút của HiPaint. Nếu app bấm sai loại bút, căn lại hai điểm Cọ1 và Cọ7 ở nhóm Căn: Công cụ.\n" +
+                "• Shizuku (không bắt buộc): bật dịch vụ trong Shizuku / Shizuku Next, tích \"Vẽ bằng Shizuku\" rồi bấm cho phép. Vẫn cần bật Trợ năng. Shizuku chưa sẵn sàng thì app tự vẽ bằng Trợ năng.\n" +
                 "• Ảnh nền đen (logo trắng trên nền đen) sẽ coi nền đen là giấy: chỉ vẽ phần sáng.\n" +
                 "• Trước khi vẽ: chọn bút, màu mặc định (H=S=V=0), canvas trống và nền đúng màu của ảnh.",
             13f, false, muted
