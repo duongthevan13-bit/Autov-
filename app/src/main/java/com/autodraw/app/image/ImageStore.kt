@@ -162,10 +162,10 @@ object ImageStore {
         ImagePlanner.skipPaper = on
     }
 
-    /** Mức phân tích ảnh: 0 tắt, 1 làm rõ ảnh, 2 làm rõ + viền nét (mặc định). */
-    fun fillMode(ctx: Context): Boolean = prefs(ctx).getBoolean("fill_mode", false)
+    /** Gửi nét vẽ qua Shizuku thay cho cử chỉ Trợ năng. */
+    fun useShizuku(ctx: Context): Boolean = prefs(ctx).getBoolean("use_shizuku", false)
 
-    fun setFillMode(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("fill_mode", on).apply()
+    fun setUseShizuku(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("use_shizuku", on).apply()
 
     fun pixelGrid(ctx: Context): Int = if (prefs(ctx).getInt("pixel_grid", 0) > 0) 200 else 0
 
