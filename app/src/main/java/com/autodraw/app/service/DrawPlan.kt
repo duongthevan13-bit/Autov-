@@ -232,7 +232,7 @@ object DrawPlan {
             steps.add(Step.Wait(900))
             steps.add(Step.Tap(p.x * w, p.y * h))
             steps.add(Step.Wait(500))
-            steps.add(Step.Tap(close.x, close.y))
+            steps.add(Step.Tap(penBtn.x, penBtn.y))
             steps.add(Step.Wait(900))
         }
 
