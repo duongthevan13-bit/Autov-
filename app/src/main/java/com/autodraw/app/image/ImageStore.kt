@@ -162,10 +162,20 @@ object ImageStore {
         ImagePlanner.skipPaper = on
     }
 
+    /** Vẽ viền đen trên một lớp mới của HiPaint. */
+    fun lineLayer(ctx: Context): Boolean = prefs(ctx).getBoolean("line_layer", false)
+
+    fun setLineLayer(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("line_layer", on).apply()
+
     /** Gửi nét vẽ qua Shizuku thay cho cử chỉ Trợ năng. */
     fun useShizuku(ctx: Context): Boolean = prefs(ctx).getBoolean("use_shizuku", false)
 
     fun setUseShizuku(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("use_shizuku", on).apply()
+
+    /** Hệ số tăng tốc nét vẽ khi dùng Shizuku: 1, 2 hoặc 3. */
+    fun shizukuSpeed(ctx: Context): Int = prefs(ctx).getInt("shizuku_speed", 1).coerceIn(1, 3)
+
+    fun setShizukuSpeed(ctx: Context, n: Int) = prefs(ctx).edit().putInt("shizuku_speed", n).apply()
 
     fun pixelGrid(ctx: Context): Int = if (prefs(ctx).getInt("pixel_grid", 0) > 0) 200 else 0
 
