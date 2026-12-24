@@ -316,6 +316,8 @@ class OverlayController(
                     val avg = runner.colorDiffSum / runner.colorChecks
                     toast("Kiểm màu: ${runner.colorMismatch}/${runner.colorChecks} màu lệch (lệch TB $avg/765)")
                 }
+                if (runner.repairedCells > 0) toast("Đã tô bù ${runner.repairedCells} ô bị hở hoặc sai màu")
+                if (runner.repairedCells < 0) toast("Không tô bù: lệch quá nhiều, hãy xem bảng nổi có che tranh không")
                 stopTicking()
                 lockUntil = now + 1500L
                 setRunningUi(false)
@@ -398,7 +400,7 @@ class OverlayController(
         private fun showStopBar() {
                     if (stopBar != null) return
         val bar = LinearLayout(service).apply {
-                        orientation = LinearLayout.HORIZONTAL
+                                    orientation = LinearLayout.HORIZONTAL
             background = rounded(0xE6212121.toInt(), 14)
             setPadding(dpi(4), dpi(4), dpi(4), dpi(4))
             addView(button("⏸") { runner.pause() })
@@ -528,6 +530,7 @@ class OverlayController(
         val parts = if (testBmp != null) 1 else ImageStore.parts(service)
         val maxQ = if (testBmp != null) false else ImageStore.maxQuality(service)
         val maxRamMb = ImageStore.maxRamMb(service)
+        DrawPlan.lineLayer = testBmp == null && parts == 1 && ImageStore.lineLayer(service)
         building = true
         showBuildingLabel()
         Thread {
@@ -544,6 +547,7 @@ class OverlayController(
     
     /** Phân tích ảnh 2D, cắt theo vùng từng bộ phận và vẽ dần từng tab (chuyển tab giữa các phần). */
     private fun runBody() {
+        DrawPlan.lineLayer = false
         val kind = BodyKind.values()[ImageStore.bodyMode(service) - 1]
         toast("Đang phân tích ảnh (${kind.label})…")
         val (w, h) = screenSize()
@@ -634,6 +638,7 @@ class OverlayController(
     }
 
     private fun runVideo() {
+        DrawPlan.lineLayer = false
         toast("Đang phân tích ${VideoFrames.COUNT} khung hình…")
         val (w, h) = screenSize()
         building = true
