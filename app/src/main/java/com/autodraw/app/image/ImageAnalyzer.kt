@@ -41,11 +41,12 @@ object ImageAnalyzer {
 
     fun outlineColor(
         segs: List<ImagePlanner.Seg>,
-        lines: List<ImagePlanner.Line> = emptyList()
+        lines: List<ImagePlanner.Line> = emptyList(),
+        rgb: Int = OUTLINE_RGB
     ): ImagePlanner.PlannedColor {
         val hsv = FloatArray(3)
-        Color.colorToHSV(OUTLINE_RGB, hsv)
-        return ImagePlanner.PlannedColor(OUTLINE_RGB, hsv[0], hsv[1], hsv[2], segs, lines, true)
+        Color.colorToHSV(rgb, hsv)
+        return ImagePlanner.PlannedColor(rgb, hsv[0], hsv[1], hsv[2], segs, lines, true)
     }
 
     // ------------------------------------------------------------------
