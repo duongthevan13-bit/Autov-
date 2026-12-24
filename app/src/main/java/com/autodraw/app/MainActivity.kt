@@ -256,6 +256,27 @@ class MainActivity : Activity() {
                 }
             }
         })
+        settings.addView(text("Tốc độ nét (chỉ khi dùng Shizuku)", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
+        settings.addView(text("Nếu tranh bị sót hoặc đứt nét thì chọn mức thấp hơn.", 11f, false, muted))
+        settings.addView(Spinner(this).apply {
+            this.adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                listOf("1x (như cũ)", "2x", "3x")
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            setSelection(ImageStore.shizukuSpeed(this@MainActivity) - 1)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    ImageStore.setShizukuSpeed(this@MainActivity, position + 1)
+                }
+            }
+        })
+        settings.addView(android.widget.CheckBox(this).apply {
+            text = "Vẽ viền đen trên lớp mới"
+            isChecked = ImageStore.lineLayer(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> ImageStore.setLineLayer(this@MainActivity, on) }
+        })
         settings.addView(text("Phân tích ảnh thông minh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
         settings.addView(text("Tự cân sáng, tăng tương phản và vẽ viền đen cho nét rõ hơn.", 11f, false, muted))
         val smartSpinner = Spinner(this).apply {
@@ -361,7 +382,7 @@ class MainActivity : Activity() {
 
         var progressiveBarForRam: SeekBar? = null
         ramSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                        override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val selectedMb = ramChoices[position]
                                                 if (ImageStore.maxRamMb(this@MainActivity) != selectedMb) {
