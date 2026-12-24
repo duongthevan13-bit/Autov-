@@ -41,6 +41,9 @@ object DrawPlan {
      * Khi bắt đầu HiPaint đang chọn bút thứ 1.
      */
     private const val LINE_PEN = 0
+    /** Đặt trước mỗi lượt vẽ: thêm một lớp mới trong HiPaint rồi mới vẽ viền. */
+    @Volatile
+    var lineLayer = false
     private const val PIXEL_PEN = 2 // bút thứ 3 trong game
     /** Vị trí số 5 trên thanh cỡ cọ, tính theo tỉ lệ từ đầu trái sang đầu phải. */
     private const val PIXEL_SIZE_F = 0.103f
@@ -93,6 +96,30 @@ object DrawPlan {
             if (pts.size >= 2) out.add(Step.Stroke(pts, (60 + len * 0.9f).toLong(), first, c.rgb))
         }
         return out
+    }
+
+    /** Tô các ô của màu [c] bằng nét dọc: lật x/y rồi dùng lại cách nối nét ngang. */
+    private fun verticalSteps(
+        c: ImagePlanner.PlannedColor, gw: Int, gh: Int, canvas: RectF, cellW: Float, cellH: Float
+    ): List<Step> {
+        val mask = BooleanArray(gw * gh)
+        for (s in c.segs) for (x in s.x0..s.x1) mask[s.row * gw + x] = true
+        val columns = ArrayList<ImagePlanner.Seg>() // row = cột, x0..x1 = các hàng
+        for (x in 0 until gw) {
+            var y = 0
+            while (y < gh) {
+                if (!mask[y * gw + x]) { y++; continue }
+                var end = y
+                while (end + 1 < gh && mask[(end + 1) * gw + x]) end++
+                columns.add(ImagePlanner.Seg(x, y, end))
+                y = end + 1
+            }
+        }
+        val flipped = RectF(canvas.top, canvas.left, canvas.bottom, canvas.right)
+        return buildChains(columns, gw, flipped, cellH, cellW).map { ch ->
+            val at = ImagePlanner.Seg(ch.first.x0, ch.first.row, ch.first.row)
+            Step.Stroke(ch.pts.map { PointF(it.y, it.x) }, (60 + ch.len * 0.9f).toLong(), at, c.rgb)
+        }
     }
 
     /**
@@ -176,7 +203,9 @@ object DrawPlan {
         auto: Boolean = false,
         brushMaxPx: Int = 100,
         /** Giá trị H, S, V đang đặt trong HiPaint; được cập nhật khi xong để phần ảnh kế tiếp nối tiếp đúng. */
-        state: FloatArray = FloatArray(4)
+        state: FloatArray = FloatArray(4),
+        /** Thêm bước kiểm tra chỗ chưa tô sau khi tô xong các màu (chỉ nét thủ công). */
+        verify: Boolean = false
     ): List<Step> {
         fun pt(t: Target): PointF {
             val p = cal.point(t)
@@ -209,7 +238,7 @@ object DrawPlan {
         val thickOk = auto && k >= 2 && thickD >= fineD * 1.5f
 
         val steps = ArrayList<Step>()
-
+        
         fun setSize(f: Float) {
             if (size.value >= 0f && abs(f - size.value) <= 0.004f) return
             steps.add(Step.Tap(penBtn.x, penBtn.y)) // bút đang chọn: bấm một lần mở bảng cỡ cọ
@@ -248,8 +277,48 @@ object DrawPlan {
             return Step.Stroke(pts, (60 + len * 0.9f).toLong(), seg, rgb, rows)
         }
 
+        var verifyAdded = false
+        fun addVerify() {
+            if (!verify || verifyAdded || auto || ImagePlanner.pixelGrid > 0) return
+            verifyAdded = true
+            // Màu phải thấy ở mỗi ô: màu sau đè lên màu trước.
+            val expected = IntArray(gw * gh)
+            val fills = plan.colors.filter { !it.isOutline }
+            for (col in fills) for (s in col.segs) for (x in s.x0..s.x1) expected[s.row * gw + x] = col.rgb
+            val snapshot = floatArrayOf(hue.value, sat.value, vl.value, penMode.toFloat())
+            steps.add(Step.Verify(expected, gw, gh, canvas, { bad ->
+                val missing = fills.mapNotNull { col ->
+                    val segs = ArrayList<ImagePlanner.Seg>()
+                    for (y in 0 until gh) {
+                        var x = 0
+                        while (x < gw) {
+                            fun need(i: Int) = bad[y * gw + i] && expected[y * gw + i] == col.rgb
+                            if (!need(x)) { x++; continue }
+                            var end = x
+                            while (end + 1 < gw && need(end + 1)) end++
+                            segs.add(ImagePlanner.Seg(y, x, end))
+                            x = end + 1
+                        }
+                    }
+                    if (segs.isEmpty()) null else ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, segs)
+                }
+                toSteps(
+                    ImagePlanner.Plan(gw, gh, missing, plan.preview),
+                    cal, w, h, canvas, false, brushMaxPx, snapshot.copyOf()
+                )
+            }))
+        }
+
         for (c in plan.colors) {
+            if (c.isOutline) addVerify()
             if (c.isOutline && c.lines.isEmpty()) continue
+            if (c.isOutline && lineLayer) {
+                for (t in listOf(Target.BTN_LAYERS, Target.LAYER_PANEL_ADD, Target.CLOSE_EMPTY)) {
+                    val p = pt(t)
+                    steps.add(Step.Tap(p.x, p.y))
+                    steps.add(Step.Wait(1200))
+                }
+            }
             steps.add(Step.Tap(colorBtn.x, colorBtn.y))
             steps.add(Step.Wait(900))
             val sliders = arrayOf(hue, sat, vl)
@@ -305,9 +374,13 @@ object DrawPlan {
                     penMode = LINE_PEN
                 }
                 // Viết liền: các đoạn cùng màu nối nhau thành một nét, chỉ nhấc bút khi hết đường nối.
+                // Lượt 1 tô dọc, lượt 2 (bên dưới) tô ngang để bớt sót.
+                steps.addAll(verticalSteps(c, gw, gh, canvas, cellW, cellH))
                 for (ch in buildChains(c.segs, gh, canvas, cellW, cellH)) {
                     steps.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
                 }
+                // Đi thêm đường cong quanh mép mảng cho bớt răng cưa.
+                steps.addAll(lineSteps(c, canvas, cellW, cellH))
                 continue
             }
 
@@ -375,6 +448,7 @@ object DrawPlan {
                 if (thick.isNotEmpty()) { setSize(thickF); steps.addAll(thick) }
             }
         }
+        addVerify()
         state[0] = hue.value; state[1] = sat.value; state[2] = vl.value
         if (state.size > 3) state[3] = penMode.toFloat()
         return steps
@@ -396,6 +470,7 @@ object DrawPlan {
             is Step.Part -> 0L
             is Step.Load -> 0L
             is Step.NextTab -> 1500L
+            is Step.Verify -> 2000L
         } + 80L
     }
 
