@@ -38,6 +38,18 @@ sealed class Step {
      * Không chụp được thì bấm tại [fallbackX].
      */
     data class NextTab(val y: Float, val fallbackX: Float) : Step()
+    /**
+     * Chụp màn hình, so từng ô của khung vẽ với màu phải có ([expected], 0 = không kiểm tra).
+     * Ô nào còn hở hoặc sai màu thì [repair] tạo các bước tô bù, rồi kiểm tra lại (tối đa MAX_PASSES lần).
+     */
+    class Verify(
+        val expected: IntArray,
+        val gridW: Int,
+        val gridH: Int,
+        val canvas: android.graphics.RectF,
+        val repair: (bad: BooleanArray) -> List<Step>,
+        val pass: Int = 1
+    ) : Step()
 }
 
 /** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
@@ -49,6 +61,7 @@ fun stepCostMs(step: Step, strokeScale: Float = 1f): Long = 80L + when (step) {
     is Step.Part -> 0L
     is Step.Load -> 0L
     is Step.NextTab -> 1500L
+    is Step.Verify -> 2000L
 }
 
 /** 75 giây → "01:15"; từ 1 giờ trở lên → "1:02:03". */
@@ -110,6 +123,10 @@ class GestureRunner(private val service: AccessibilityService) {
     var colorDiffSum = 0
         private set
 
+    /** Số ô đã được tô bù trong lượt này; -1 = lần kiểm tra bị bỏ qua vì lệch quá nhiều. */
+    var repairedCells = 0
+        private set
+
     private var queuedMs = 0L
     private var curCost = 0L
     private var curStartedAt = 0L
@@ -143,6 +160,7 @@ class GestureRunner(private val service: AccessibilityService) {
         colorChecks = 0
         colorMismatch = 0
         colorDiffSum = 0
+        repairedCells = 0
         queuedMs = steps.sumOf { stepCostMs(it, strokeScale) }
         totalMs = queuedMs
         curCost = 0L
@@ -203,6 +221,7 @@ class GestureRunner(private val service: AccessibilityService) {
             is Step.CheckColor -> handler.postDelayed({ checkColor(step, gen) }, 400L)
                         is Step.Part -> handler.post { onStepDone(gen, step, true) }
                         is Step.NextTab -> handler.postDelayed({ nextTab(step, gen, 0) }, 300L)
+            is Step.Verify -> handler.postDelayed({ verify(step, gen) }, 1200L)
             is Step.Load -> {
                 val prov = partProvider
                 if (prov == null) {
@@ -226,9 +245,10 @@ class GestureRunner(private val service: AccessibilityService) {
             is Step.Stroke -> {
                 val pts = step.points
                 if (pts.isEmpty()) {
-                    handler.post { onStepDone(gen, step, true) }
+                                        handler.post { onStepDone(gen, step, true) }
                 } else {
-                    dispatch(step, gen, pts, step.durationMs.coerceAtLeast(1L))
+                    val speed = if (step.seg != null) ImageStore.shizukuSpeed(service) else 1
+                    dispatch(step, gen, pts, step.durationMs.coerceAtLeast(1L), speed)
                 }
             }
         }
@@ -292,14 +312,16 @@ class GestureRunner(private val service: AccessibilityService) {
 
     /** Phát một cử chỉ rồi gọi [then] (dù xong hay bị huỷ). */
     private fun dispatchThen(points: List<PointF>, durationMs: Long, then: () -> Unit) {
-        send(points, durationMs) { then() }
+        send(points, durationMs) { _ -> then() }
     }
 
     /** Gửi qua Shizuku nếu đang bật và sẵn sàng; nếu không (hoặc bị lỗi) thì dùng Trợ năng. */
-    private fun send(points: List<PointF>, durationMs: Long, done: (Boolean) -> Unit) {
+    private fun send(points: List<PointF>, durationMs: Long, speed: Int = 1, done: (Boolean) -> Unit) {
         if (ImageStore.useShizuku(service) && ShizukuInput.ready) {
             val gen = generation
-            ShizukuInput.gesture(points, durationMs) { ok ->
+            // Không rút nét xuống dưới MIN_FAST_MS để HiPaint còn kịp nhận.
+            val fast = (durationMs / speed).coerceAtLeast(minOf(durationMs, MIN_FAST_MS))
+            ShizukuInput.gesture(points, fast) { ok ->
                 if (ok || gen != generation) done(ok) else sendAccessibility(points, durationMs, done)
             }
         } else {
@@ -320,6 +342,66 @@ class GestureRunner(private val service: AccessibilityService) {
             override fun onCancelled(gestureDescription: GestureDescription?) = done(false)
         }, handler)
         if (!accepted) handler.post { done(false) }
+    }
+
+    private fun verify(step: Step.Verify, gen: Int) {
+        val svc = service as? AutoDrawService
+        if (gen != generation || svc == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onStepDone(gen, step, true)
+            return
+        }
+        svc.grabScreen { bmp ->
+            if (bmp != null && gen == generation) {
+                val gw = step.gridW
+                val gh = step.gridH
+                val e = step.expected
+                val bad = BooleanArray(gw * gh)
+                var checked = 0
+                var wrong = 0
+                // Chỉ xét ô nằm sâu trong một mảng cùng màu, để không tô lem sang mảng bên cạnh.
+                for (y in VERIFY_MARGIN until gh - VERIFY_MARGIN) for (x in VERIFY_MARGIN until gw - VERIFY_MARGIN) {
+                    val i = y * gw + x
+                    val want = e[i]
+                    if (want == 0) continue
+                    var inside = true
+                    var d = 1
+                    while (inside && d <= VERIFY_MARGIN) {
+                        inside = e[i - d] == want && e[i + d] == want && e[i - d * gw] == want && e[i + d * gw] == want
+                        d++
+                    }
+                    if (!inside) continue
+                    checked++
+                    val sx = (step.canvas.left + (x + 0.5f) * step.canvas.width() / gw).toInt().coerceIn(0, bmp.width - 1)
+                    val sy = (step.canvas.top + (y + 0.5f) * step.canvas.height() / gh).toInt().coerceIn(0, bmp.height - 1)
+                    val px = bmp.getPixel(sx, sy)
+                    val diff = Math.abs(Color.red(px) - Color.red(want)) +
+                        Math.abs(Color.green(px) - Color.green(want)) +
+                        Math.abs(Color.blue(px) - Color.blue(want))
+                    if (diff > VERIFY_TOLERANCE) {
+                        bad[i] = true
+                        wrong++
+                    }
+                }
+                // Sai quá nhiều thường là do bảng che khung hoặc căn sai: không tô bù để khỏi phá tranh.
+                if (wrong > checked * 0.3f) {
+                    repairedCells = -1
+                } else if (wrong > 0) {
+                    val fix = ArrayList(step.repair(bad))
+                    if (fix.isNotEmpty()) {
+                        if (step.pass < MAX_PASSES) {
+                            fix.add(Step.Verify(e, gw, gh, step.canvas, step.repair, step.pass + 1))
+                        }
+                        repairedCells = repairedCells.coerceAtLeast(0) + wrong
+                        queue.addAll(0, fix)
+                        val add = fix.sumOf { stepCostMs(it, strokeScale) }
+                        queuedMs += add
+                        totalMs += add
+                    }
+                }
+            }
+            bmp?.recycle()
+            onStepDone(gen, step, true)
+        }
     }
 
     private fun checkColor(step: Step.CheckColor, gen: Int) {
@@ -347,8 +429,8 @@ class GestureRunner(private val service: AccessibilityService) {
         }
     }
 
-    private fun dispatch(step: Step, gen: Int, points: List<PointF>, durationMs: Long) {
-        send(points, durationMs) { ok -> onStepDone(gen, step, ok) }
+    private fun dispatch(step: Step, gen: Int, points: List<PointF>, durationMs: Long, speed: Int = 1) {
+        send(points, durationMs, speed) { ok -> onStepDone(gen, step, ok) }
     }
 
     private fun onStepDone(gen: Int, step: Step, success: Boolean) {
@@ -388,6 +470,7 @@ class GestureRunner(private val service: AccessibilityService) {
     /** Lưu hiệu chuẩn khi lượt vẽ hoàn tất; không học từ lượt bị người dùng dừng giữa chừng. */
     private fun saveStrokeCalibration() {
         if (measuredStrokeCount < 8 || predictedStrokeMs <= 0L) return
+        if (ImageStore.useShizuku(service) && ImageStore.shizukuSpeed(service) > 1) return
         val observed = (measuredStrokeMs.toDouble() / predictedStrokeMs.toDouble()).toFloat()
             .coerceIn(0.5f, 3f)
         val updated = (strokeScale * 0.65f + observed * 0.35f).coerceIn(0.5f, 3f)
@@ -397,8 +480,12 @@ class GestureRunner(private val service: AccessibilityService) {
 
     private companion object {
         const val TAP_MS = 40L
+        const val MIN_FAST_MS = 24L
         const val GAP_MS = 30L
         const val MAX_RETRIES = 10
+        const val MAX_PASSES = 3
+        const val VERIFY_MARGIN = 1
+        const val VERIFY_TOLERANCE = 50
         /** Tổng chênh lệch R+G+B (0..765) cho phép giữa màu mong muốn và màu đọc được. */
         const val COLOR_TOLERANCE = 90
     }
