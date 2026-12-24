@@ -64,7 +64,7 @@ object PartPlanner {
             val steps = ArrayList<Step>()
             if (i > 0) steps.addAll(newFrameSteps(i))
             steps.add(Step.Part(i))
-            steps.addAll(DrawPlan.toSteps(plan, cal, w, h, canvas, auto, brushMax, state))
+            steps.addAll(DrawPlan.toSteps(plan, cal, w, h, canvas, auto, brushMax, state, verify = true))
             if (i + 1 < count) steps.add(Step.Load(i + 1))
             return plan to steps
         }
