@@ -355,13 +355,31 @@ object ImagePlanner {
                             }
                     }
 
+        // Tìm viền đen có sẵn TRƯỚC khi làm rõ (làm rõ sẽ làm viền nhạt đi).
+        val wantLines = smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper && pixelGrid <= 0
+        val art = if (wantLines) {
+            LineArt.find(FloatArray(n) { 0.299f * r[it] + 0.587f * g[it] + 0.114f * b[it] }, gw, gh, noEdge)
+        } else null
+        // Màu viền = màu trung bình của các nét trong ảnh gốc.
+        var inkRgb = ImageAnalyzer.OUTLINE_RGB
+        if (art != null) {
+            var sr = 0.0
+            var sg = 0.0
+            var sb = 0.0
+            var c = 0
+            for (i in 0 until n) if (art.skeleton[i]) { sr += r[i]; sg += g[i]; sb += b[i]; c++ }
+            if (c > 0) inkRgb = Color.rgb(
+                (sr / c).toInt().coerceIn(0, 255), (sg / c).toInt().coerceIn(0, 255), (sb / c).toInt().coerceIn(0, 255)
+            )
+        }
+
         if (smartLevel >= ImageAnalyzer.ENHANCE) {
             ImageAnalyzer.enhance(r, g, b, gw, gh, paperPx)
         }
 
         if (hq) {
                         ImageFilters.sharpen(r, g, b, gw, gh, 0.45f)
-            for (i in 0 until n) {
+                                    for (i in 0 until n) {
                 lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
             }
         }
@@ -370,7 +388,7 @@ object ImagePlanner {
             lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
         }
         val edge: BooleanArray? =
-            if (smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper)
+            if (art == null && smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper)
                 ImageAnalyzer.edgeMask(lum, gw, gh, noEdge)
             else null
 
@@ -574,6 +592,7 @@ object ImagePlanner {
         )
 
         val smooth = label
+        if (art != null) LineArt.fillUnder(smooth, art.covered, gw, gh)
         val hsv = FloatArray(3)
         val count = IntArray(k + 1)
 
@@ -638,13 +657,18 @@ object ImagePlanner {
         }
 
         val baseColors = drawn.mapIndexed { j, cl ->
-            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, layerSegs[j])
+            val curves = if (wantLines) LineArt.edges(gw, gh) { order[smooth[it]] >= j } else emptyList()
+            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, layerSegs[j], curves)
         }
         // Nét viền vẽ đè lên cuối cùng bằng màu đen để hình sắc nét.
         val edgeSegs = if (edge != null) ImageAnalyzer.edgeSegs(edge, gw, gh) else emptyList()
         // Viền được dò thành đường cong liền mạch thay vì các đoạn ngang rời rạc.
         val edgeLines = if (edge != null && edgeSegs.isNotEmpty()) LineTracer.trace(edge, gw, gh) else emptyList()
-        val planned = if (edgeSegs.isEmpty()) baseColors
+        val planned = if (art != null) {
+            baseColors + ImageAnalyzer.outlineColor(
+                ImageAnalyzer.edgeSegs(art.skeleton, gw, gh), art.lines, inkRgb
+            )
+        } else if (edgeSegs.isEmpty()) baseColors
         else baseColors + ImageAnalyzer.outlineColor(edgeSegs, edgeLines)
 
         val paperById = clusters.associate { it.id to it.paper }
@@ -661,6 +685,10 @@ object ImagePlanner {
 
         if (edge != null && edgeSegs.isNotEmpty()) {
             for (i in 0 until n) if (edge[i]) outPx[i] = ImageAnalyzer.OUTLINE_RGB
+        }
+
+        if (art != null) {
+            for (i in 0 until n) if (art.skeleton[i]) outPx[i] = inkRgb
         }
 
         small.setPixels(outPx, 0, gw, 0, 0, gw, gh)
