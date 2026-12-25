@@ -530,8 +530,8 @@ class OverlayController(
         val parts = if (testBmp != null) 1 else ImageStore.parts(service)
         val maxQ = if (testBmp != null) false else ImageStore.maxQuality(service)
         val maxRamMb = ImageStore.maxRamMb(service)
-        DrawPlan.verticalPass = ImageStore.verticalPass(service)
         DrawPlan.inset = ImageStore.inset(service)
+        DrawPlan.artist = ImageStore.artist(service)
         DrawPlan.rowStep = ImageStore.rowStep(service)
         DrawPlan.lineLayer = testBmp == null && parts == 1 && ImageStore.lineLayer(service)
         building = true
