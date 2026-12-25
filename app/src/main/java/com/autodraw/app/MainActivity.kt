@@ -808,4 +808,10 @@ class MainActivity : Activity() {
             setColor(if (on) 0xFFE0F2F1.toInt() else 0xFFFFF3E0.toInt())
             cornerRadius = 12 * resources.displayMetrics.density
         }
+            }
+
+    private companion object {
+        const val REQ_IMAGE = 1001
+    }
+}
  
