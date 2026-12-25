@@ -215,7 +215,7 @@ class OverlayController(
             button("Thử cọ") { runBrushTest() }
         )
         val runRow = row(button("🎨 Vẽ ảnh") { runImage() }.also { drawBtn = it }, pauseBtn, button("⏹ Dừng") { stopRun() })
-        val viewRow = row(frameBtn, button("Ẩn") { hide() })
+        val viewRow = row(frameBtn, button("📐 Tự dò") { detectFrame() }, button("Ẩn") { hide() })
         val groupRow = row(*groupBtns.values.toTypedArray())
 
         // 4 nhóm: bấm tên nhóm để mở / đóng các nút của nhóm đó cho gọn.
@@ -413,7 +413,7 @@ class OverlayController(
                                     WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -530,6 +530,8 @@ class OverlayController(
         val parts = if (testBmp != null) 1 else ImageStore.parts(service)
         val maxQ = if (testBmp != null) false else ImageStore.maxQuality(service)
         val maxRamMb = ImageStore.maxRamMb(service)
+        DrawPlan.verticalPass = ImageStore.verticalPass(service)
+        DrawPlan.inset = ImageStore.inset(service)
         DrawPlan.lineLayer = testBmp == null && parts == 1 && ImageStore.lineLayer(service)
         building = true
         showBuildingLabel()
@@ -615,7 +617,7 @@ class OverlayController(
         buildAsync { b ->
             refreshViewLabels()
             val n = b.session.count
-            val totalMs = DrawPlan.estimateMs(b.steps, DrawPlan.strokeTimeScale(service)) * n + b.session.frameOverheadMs()
+            val totalMs = DrawPlan.estimateMs(b.steps, DrawPlan.strokeTimeScale(service), ImageStore.estimateSpeed(service)) * n + b.session.frameOverheadMs()
             val minutes = Math.round(totalMs / 60000.0).coerceAtLeast(1L)
             val partsNote = if (n > 1) "$n phần, " else ""
             toast("$partsNote${DrawPlan.drawStrokeCount(b.steps)} nét/phần, khoảng $minutes phút")
@@ -661,6 +663,29 @@ class OverlayController(
     private var ghostVersion = 0
 
     /** Một nút: bật chế độ kéo khung, có bóng ảnh nằm trong khung; bấm lại để lưu và đóng. */
+    /** Chụp màn hình, tìm tờ giấy trống và đặt khung vẽ khít vào đó. */
+    private fun detectFrame() {
+        if (editMode == EditView.Mode.FRAME) toggleFrame()
+        ui.postDelayed({
+            service.grabScreen { bmp ->
+                if (bmp == null) {
+                    toast("Không chụp được màn hình (cần Android 11 trở lên)")
+                    return@grabScreen
+                }
+                val (w, h) = screenSize()
+                val c = cal.canvas()
+                val found = PaperDetector.find(bmp, RectF(c.left * w, c.top * h, c.right * w, c.bottom * h))
+                bmp.recycle()
+                if (found == null) {
+                    toast("Không thấy mép giấy: mở một lớp trống trong HiPaint rồi thử lại")
+                } else {
+                    cal.setCanvas(RectF(found.left / w, found.top / h, found.right / w, found.bottom / h))
+                    toast("Đã đặt khung: ${found.width().toInt()}×${found.height().toInt()}. Bấm Khung + bóng để kiểm tra")
+                }
+            }
+        }, 600L)
+    }
+
     private fun toggleFrame() {
         toggleEdit(EditView.Mode.FRAME)
         if (editMode == EditView.Mode.FRAME) refreshFrameGhost()
