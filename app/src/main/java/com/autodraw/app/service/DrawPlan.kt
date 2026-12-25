@@ -6,6 +6,7 @@ import android.graphics.RectF
 import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Target
 import com.autodraw.app.image.ImagePlanner
+import com.autodraw.app.image.LineTracer
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -47,7 +48,7 @@ object DrawPlan {
 
     /** Số ô mà tâm nét lùi vào trong mép vùng màu (khoảng nửa bề rộng cọ). 0 = không lùi. */
     @Volatile
-    var inset = 3
+    var inset = 1
 
     /** Tô thêm lượt dọc (thưa) trước lượt ngang. Mặc định tắt để vẽ nhanh. */
     @Volatile
@@ -151,6 +152,27 @@ object DrawPlan {
             }
         }
         return out
+    }
+
+    /** Đường viền bên trong vùng màu, cách mép [r] ô. */
+    private fun contour(segs: List<ImagePlanner.Seg>, gw: Int, gh: Int, r: Int): List<ImagePlanner.Line> {
+        if (segs.isEmpty()) return emptyList()
+        var x0 = gw
+        var x1 = 0
+        var y0 = gh
+        var y1 = 0
+        for (s in segs) {
+            x0 = min(x0, s.x0); x1 = max(x1, s.x1); y0 = min(y0, s.row); y1 = max(y1, s.row)
+        }
+        val w = x1 - x0 + 3
+        val h = y1 - y0 + 3
+        val dist = IntArray(w * h)
+        for (s in segs) for (x in s.x0..s.x1) dist[(s.row - y0 + 1) * w + (x - x0 + 1)] = w + h
+        chamfer(dist, w, h)
+        val mask = BooleanArray(w * h) { dist[it] == r + 1 }
+        return LineTracer.trace(mask, w, h).map { ln ->
+            ImagePlanner.Line(FloatArray(ln.xy.size) { i -> ln.xy[i] + if (i % 2 == 0) x0 - 1 else y0 - 1 })
+        }
     }
 
     /** Khoảng cách kiểu bàn cờ tới ô gần nhất có giá trị 0 (quét xuôi rồi ngược). */
@@ -272,7 +294,7 @@ object DrawPlan {
                 cur = nxt
             }
             chains.add(Chain(pts, len, sorted[i]))
-        }
+                    }
         return chains
     }
 
@@ -281,7 +303,7 @@ object DrawPlan {
         cal: Calibration,
         w: Int,
         h: Int,
-                canvas: RectF,
+        canvas: RectF,
         auto: Boolean = false,
         brushMaxPx: Int = 100,
         /** Giá trị H, S, V đang đặt trong HiPaint; được cập nhật khi xong để phần ảnh kế tiếp nối tiếp đúng. */
@@ -405,14 +427,15 @@ object DrawPlan {
             steps.add(Step.Wait(900))
             val sliders = arrayOf(hue, sat, vl)
             val targets = floatArrayOf((c.h / 360f).coerceIn(0f, 1f), c.s.coerceIn(0f, 1f), c.v.coerceIn(0f, 1f))
-            for (i in sliders.indices) {
+            // Luôn kéo đủ 3 thanh: không đoán màu đang chọn trong HiPaint. H kéo sau cùng,
+            // vì khi S hoặc V bằng 0 thì bảng màu có thể không giữ được H.
+            for (i in intArrayOf(1, 2, 0)) {
                 val s = sliders[i]
                 val to = targets[i]
-                if (abs(to - s.value) > 0.004f) {
-                    steps.add(Step.Stroke(listOf(PointF(s.xAt(s.value), s.y), PointF(s.xAt(to), s.y)), 300))
-                    steps.add(Step.Wait(150))
-                    s.value = to
-                }
+                val from = if (to > 0.5f) to - 0.08f else to + 0.08f
+                steps.add(Step.Stroke(listOf(PointF(s.xAt(from), s.y), PointF(s.xAt(to), s.y)), 300))
+                steps.add(Step.Wait(150))
+                s.value = to
             }
             // Đọc màu thật trong ô xem trước (khi bảng màu còn mở) để biết chỉnh có đúng không.
             steps.add(Step.CheckColor(preview.x, preview.y, c.rgb))
@@ -465,6 +488,9 @@ object DrawPlan {
                 for (ch in buildChains(inner, gh, canvas, cellW, cellH)) {
                     steps.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
                 }
+                // Một nét liền chạy quanh mép (đã lùi vào) để mép tròn, không còn gai ở đầu nét ngang.
+                val edge = ImagePlanner.PlannedColor(c.rgb, c.h, c.s, c.v, c.segs, contour(c.segs, gw, gh, inset))
+                steps.addAll(lineSteps(edge, canvas, cellW, cellH))
                 steps.addAll(lineSteps(c, canvas, cellW, cellH))
                 continue
             }
