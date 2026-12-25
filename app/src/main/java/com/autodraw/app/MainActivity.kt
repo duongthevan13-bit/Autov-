@@ -246,6 +246,7 @@ class MainActivity : Activity() {
             }
         }
 
+        val atSpeed = settings.childCount
         settings.addView(android.widget.CheckBox(this).apply {
             text = "Vẽ bằng Shizuku / Shizuku Next"
             isChecked = ImageStore.useShizuku(this@MainActivity)
@@ -275,55 +276,21 @@ class MainActivity : Activity() {
                 }
             }
         })
+        val atLine = settings.childCount
         settings.addView(android.widget.CheckBox(this).apply {
             text = "Vẽ viền đen trên lớp mới"
             isChecked = ImageStore.lineLayer(this@MainActivity)
             setOnCheckedChangeListener { _, on -> ImageStore.setLineLayer(this@MainActivity, on) }
         })
-        settings.addView(text("Lùi nét vào trong mép (chống lem)", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
-        settings.addView(text("Còn lem thì tăng số; hở khe giữa hai màu thì giảm.", 11f, false, muted))
-        settings.addView(Spinner(this).apply {
-            this.adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_item,
-                (0..6).map { if (it == 0) "Không lùi" else "$it ô" }
-            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-            setSelection(ImageStore.inset(this@MainActivity))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    if (position == ImageStore.inset(this@MainActivity)) return
-                    ImageStore.setInset(this@MainActivity, position)
-                    refreshPreview()
-                }
-            }
-        })
-        settings.addView(text("Khoảng cách giữa các vòng tô", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
-        settings.addView(text("Số lớn thì vẽ nhanh hơn; bị sọc hở thì chọn số nhỏ hơn.", 11f, false, muted))
-        settings.addView(Spinner(this).apply {
-            this.adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_item,
-                listOf("1 ô (kín nhất, lâu)", "2 ô (nhanh)", "3 ô (nhanh nhất)")
-            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-            setSelection(ImageStore.rowStep(this@MainActivity) - 1)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    if (position + 1 == ImageStore.rowStep(this@MainActivity)) return
-                    ImageStore.setRowStep(this@MainActivity, position + 1)
-                    refreshPreview()
-                }
-            }
-        })
         settings.addView(android.widget.CheckBox(this).apply {
-            text = "Vẽ kiểu hoạ sĩ (thử): bút 2 là cọ mềm"
+            text = "Vẽ kiểu hoạ sĩ (thử): chấm sáng sau cùng"
             isChecked = ImageStore.artist(this@MainActivity)
             setOnCheckedChangeListener { _, on ->
                 ImageStore.setArtist(this@MainActivity, on)
                 refreshPreview()
             }
         })
+        val atImage = settings.childCount
         settings.addView(text("Phân tích ảnh thông minh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
         settings.addView(text("Tự cân sáng, tăng tương phản và vẽ viền đen cho nét rõ hơn.", 11f, false, muted))
         val smartSpinner = Spinner(this).apply {
@@ -392,6 +359,7 @@ class MainActivity : Activity() {
             }
         }
 
+        val atMax = settings.childCount
         // MAX chỉ bật khi người dùng chủ động chọn; phần chọn RAM chỉ hiện khi MAX bật.
         val maxSwitch = Switch(this).apply {
             text = "Bật chế độ MAX (chi tiết và màu chính xác hơn)"
@@ -430,7 +398,7 @@ class MainActivity : Activity() {
         var progressiveBarForRam: SeekBar? = null
         ramSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                         override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val selectedMb = ramChoices[position]
                                                 if (ImageStore.maxRamMb(this@MainActivity) != selectedMb) {
                     ImageStore.setMaxRamMb(this@MainActivity, selectedMb)
@@ -472,6 +440,31 @@ class MainActivity : Activity() {
             updateProgLabel()
             refreshPreview()
         }
+        // Gom các mục ít dùng vào nhóm thu gọn: bấm tên nhóm để mở hoặc đóng.
+        val items = (0 until settings.childCount).map { settings.getChildAt(it) }
+        settings.removeViews(atSpeed, settings.childCount - atSpeed)
+        fun group(title: String, from: Int, to: Int) {
+            val body = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+                items.subList(from, to).forEach { addView(it) }
+            }
+            val head = text("▸  $title", 14f, true, teal).apply {
+                setPadding(0, px(12), 0, px(12))
+                layoutParams = lp()
+            }
+            head.setOnClickListener {
+                val open = body.visibility != View.VISIBLE
+                body.visibility = if (open) View.VISIBLE else View.GONE
+                head.text = (if (open) "▾  " else "▸  ") + title
+            }
+            settings.addView(head)
+            settings.addView(body)
+        }
+        group("Tốc độ vẽ (Shizuku)", atSpeed, atLine)
+        group("Nét vẽ", atLine, atImage)
+        group("Xử lý ảnh", atImage, atMax)
+        group("Chất lượng (MAX)", atMax, items.size)
         column.addView(settings)
 
         // Thẻ xem trước.
@@ -805,7 +798,7 @@ class MainActivity : Activity() {
         status.text = if (on) "✅ Dịch vụ trợ năng: ĐANG BẬT" else "⚠️ Dịch vụ trợ năng: CHƯA BẬT"
         status.setTextColor(if (on) 0xFF1B5E20.toInt() else 0xFFE65100.toInt())
         status.background = GradientDrawable().apply {
-            setColor(if (on) 0xFFE0F2F1.toInt() else 0xFFFFF3E0.toInt())
+                        setColor(if (on) 0xFFE0F2F1.toInt() else 0xFFFFF3E0.toInt())
             cornerRadius = 12 * resources.displayMetrics.density
         }
     }
