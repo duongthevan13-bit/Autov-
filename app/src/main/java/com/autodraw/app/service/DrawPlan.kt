@@ -222,6 +222,93 @@ object DrawPlan {
         return out
     }
 
+    private fun lum(rgb: Int): Int =
+        (((rgb shr 16) and 255) * 299 + ((rgb shr 8) and 255) * 587 + (rgb and 255) * 114) / 1000
+
+    /**
+     * Đường ranh giữa hai màu gần nhau (chuyển bóng), lấy ở phía tối hơn. Đi cọ mềm dọc theo đó
+     * cho hai mảng hoà vào nhau. Màu chênh nhiều là mép thật nên giữ sắc.
+     */
+    private fun blendColors(
+        fills: List<ImagePlanner.PlannedColor>, grid: IntArray, gw: Int, gh: Int
+    ): List<ImagePlanner.PlannedColor> = fills.indices.mapNotNull { n ->
+        val col = fills[n]
+        fun soft(j: Int): Boolean {
+            val k = grid[j]
+            if (k < 0 || k == n) return false
+            val o = fills[k].rgb
+            val diff = abs(((o shr 16) and 255) - ((col.rgb shr 16) and 255)) +
+                abs(((o shr 8) and 255) - ((col.rgb shr 8) and 255)) + abs((o and 255) - (col.rgb and 255))
+            return diff in 20..130 && lum(o) > lum(col.rgb)
+        }
+        var any = false
+        val mask = BooleanArray(gw * gh)
+        for (s in col.segs) for (x in s.x0..s.x1) {
+            val i = s.row * gw + x
+            if ((x > 0 && soft(i - 1)) || (x < gw - 1 && soft(i + 1)) ||
+                (s.row > 0 && soft(i - gw)) || (s.row < gh - 1 && soft(i + gw))
+            ) {
+                mask[i] = true
+                any = true
+            }
+        }
+        if (!any) return@mapNotNull null
+        val lines = LineTracer.trace(mask, gw, gh).filter { it.xy.size >= 6 }
+        if (lines.isEmpty()) null
+        else ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, emptyList(), lines)
+    }
+
+    /** Đốm sáng: mảng nhỏ, rất sáng, xung quanh tối (ánh trong mắt, bóng tóc). */
+    private fun highlights(
+        fills: List<ImagePlanner.PlannedColor>, grid: IntArray, gw: Int, gh: Int
+    ): List<ImagePlanner.PlannedColor> {
+        val light = BooleanArray(fills.size) { lum(fills[it].rgb) > 190 }
+        val seen = BooleanArray(gw * gh)
+        val pick = BooleanArray(gw * gh)
+        for (start in grid.indices) {
+            if (seen[start] || grid[start] < 0 || !light[grid[start]]) continue
+            val cells = ArrayList<Int>()
+            var around = 0L
+            var edges = 0
+            seen[start] = true
+            cells.add(start)
+            var head = 0
+            while (head < cells.size) {
+                val i = cells[head++]
+                val x = i % gw
+                val next = intArrayOf(
+                    if (x > 0) i - 1 else -1, if (x < gw - 1) i + 1 else -1,
+                    i - gw, if (i + gw < grid.size) i + gw else -1
+                )
+                for (j in next) {
+                    if (j < 0 || grid[j] < 0) continue
+                    if (light[grid[j]]) {
+                        if (!seen[j]) { seen[j] = true; cells.add(j) }
+                    } else {
+                        around += lum(fills[grid[j]].rgb)
+                        edges++
+                    }
+                }
+            }
+            if (cells.size in 3..250 && edges > 0 && around / edges < 140) for (i in cells) pick[i] = true
+        }
+        return fills.indices.mapNotNull { n ->
+            val col = fills[n]
+            val segs = ArrayList<ImagePlanner.Seg>()
+            for (s in col.segs) {
+                var x = s.x0
+                while (x <= s.x1) {
+                    if (!pick[s.row * gw + x]) { x++; continue }
+                    var end = x
+                    while (end < s.x1 && pick[s.row * gw + end + 1]) end++
+                    segs.add(ImagePlanner.Seg(s.row, x, end))
+                    x = end + 1
+                }
+            }
+            if (segs.isEmpty()) null else ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, segs)
+        }
+    }
+
     /** Khoảng cách kiểu bàn cờ tới ô gần nhất có giá trị 0 (quét xuôi rồi ngược). */
     private fun chamfer(d: IntArray, w: Int, h: Int) {
         for (y in 0 until h) for (x in 0 until w) {
@@ -311,7 +398,7 @@ object DrawPlan {
                 val ovHi = canvas.left + (min(sg.x1, t.x1) + 0.75f) * cellW
                 val linkX = curX.coerceIn(ovLo, max(ovLo, ovHi))
                 go(linkX, curY)
-                val ny = yy(t)
+                                val ny = yy(t)
                 go(linkX, ny)
                 val a = xl(t)
                 val b = xr(t)
