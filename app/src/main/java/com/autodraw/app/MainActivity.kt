@@ -38,6 +38,7 @@ import com.autodraw.app.service.BodyPlanner
 import com.autodraw.app.service.DrawPlan
 import com.autodraw.app.service.VideoFrames
 import com.autodraw.app.overlay.onNewPicture
+import com.autodraw.app.security.SecurityGuard
 import com.autodraw.app.service.PartPlanner
 import com.autodraw.app.service.formatDuration
 import java.text.SimpleDateFormat
@@ -71,6 +72,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!SecurityGuard.verify(this)) {
+            Toast.makeText(this, "Ứng dụng đã bị sửa đổi hoặc đang bị can thiệp, không thể chạy.", Toast.LENGTH_LONG).show()
+            finishAndRemoveTask()
+            return
+        }
         ImageAnalyzer.load(this)
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
@@ -392,7 +398,7 @@ class MainActivity : Activity() {
             setSelection(ramChoices.indexOf(ImageStore.maxRamMb(this@MainActivity)).coerceAtLeast(0))
         }
         ramBox.addView(ramSpinner)
-        settings.addView(ramBox)
+                settings.addView(ramBox)
         ramBox.visibility = if (ImageStore.maxQuality(this)) View.VISIBLE else View.GONE
 
         var progressiveBarForRam: SeekBar? = null
@@ -791,7 +797,6 @@ class MainActivity : Activity() {
             "Progressive: ${lim}p → vẽ $eff hàng" + (if (eff < lim) " (giới hạn $rowLimit hàng theo RAM / chiều cao khung)" else "")
         }
     }
-
     override fun onResume() {
         super.onResume()
         val on = AutoDrawService.instance != null
