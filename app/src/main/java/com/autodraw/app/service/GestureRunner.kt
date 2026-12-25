@@ -550,6 +550,6 @@ class GestureRunner(private val service: AccessibilityService) {
         const val COLOR_TOLERANCE = 90
         private const val COLOR_GOOD = 18
         private const val COLOR_UNREADABLE = 200
-        private const val COLOR_FIXES = 2
+        private const val COLOR_FIXES = 0 // tắt tự kéo bù màu: làm màu lệch nặng hơn
     }
 }
