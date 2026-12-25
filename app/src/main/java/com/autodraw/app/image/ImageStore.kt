@@ -178,6 +178,10 @@ object ImageStore {
 
     fun setInset(ctx: Context, n: Int) = prefs(ctx).edit().putInt("inset", n).apply()
 
+    fun rowStep(ctx: Context): Int = prefs(ctx).getInt("row_step", 2).coerceIn(1, 3)
+
+    fun setRowStep(ctx: Context, n: Int) = prefs(ctx).edit().putInt("row_step", n).apply()
+
     /** Gửi nét vẽ qua Shizuku thay cho cử chỉ Trợ năng. */
     fun useShizuku(ctx: Context): Boolean = prefs(ctx).getBoolean("use_shizuku", false)
 
