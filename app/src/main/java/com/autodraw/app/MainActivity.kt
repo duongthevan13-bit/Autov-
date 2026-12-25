@@ -810,4 +810,7 @@ class MainActivity : Activity() {
         }
     }
 
-    pr
+        private companion object {
+        const val REQ_IMAGE = 1001
+    }
+}
