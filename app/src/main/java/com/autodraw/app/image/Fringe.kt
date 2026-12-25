@@ -4,8 +4,8 @@ import android.graphics.Color
 
 /** Xoá "màu pha" ở ranh giới hai mảng (do ảnh được khử răng cưa), vốn không phải màu thật của tranh. */
 object Fringe {
-    private const val RADIUS = 3
-    private const val MAX_OFF_LINE = 32f
+    private const val RADIUS = 4
+    private const val MAX_OFF_LINE = 56f
 
     /**
      * Ô nằm ở dải mỏng, có màu nằm GIỮA màu của hai mảng đặc gần đó, được trả về mảng gần màu hơn.
@@ -13,13 +13,22 @@ object Fringe {
      * [rgb] = màu của từng nhãn.
      */
     fun remove(label: IntArray, w: Int, h: Int, rgb: IntArray) {
-        // Ô lõi: cả 8 ô xung quanh cùng nhãn.
+        // Ô lõi: ít nhất 7 trong 8 ô xung quanh cùng nhãn (bớt chặt hơn trước, để một đoạn
+        // ngắn của nét mảnh cong không bị nhầm là mảng đặc rồi bỏ qua).
         val core = BooleanArray(w * h)
         for (y in 1 until h - 1) for (x in 1 until w - 1) {
             val i = y * w + x
             val l = label[i]
-            core[i] = label[i - 1] == l && label[i + 1] == l && label[i - w] == l && label[i + w] == l &&
-                label[i - w - 1] == l && label[i - w + 1] == l && label[i + w - 1] == l && label[i + w + 1] == l
+            var same = 0
+            if (label[i - 1] == l) same++
+            if (label[i + 1] == l) same++
+            if (label[i - w] == l) same++
+            if (label[i + w] == l) same++
+            if (label[i - w - 1] == l) same++
+            if (label[i - w + 1] == l) same++
+            if (label[i + w - 1] == l) same++
+            if (label[i + w + 1] == l) same++
+            core[i] = same >= 7
         }
         val source = label.copyOf()
         val near = IntArray((2 * RADIUS + 1) * (2 * RADIUS + 1))
