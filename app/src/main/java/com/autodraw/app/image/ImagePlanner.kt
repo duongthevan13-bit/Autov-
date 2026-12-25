@@ -378,7 +378,7 @@ object ImagePlanner {
         }
 
         if (hq) {
-                        ImageFilters.sharpen(r, g, b, gw, gh, 0.45f)
+                                    ImageFilters.sharpen(r, g, b, gw, gh, 0.45f)
                                     for (i in 0 until n) {
                 lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
             }
@@ -644,10 +644,10 @@ object ImagePlanner {
                 var x = 0
 
                 while (x < gw) {
-                    if (if (pixelGrid > 0) order[smooth[base + x]] == j else order[smooth[base + x]] >= j) {
+                    if (order[smooth[base + x]] == j) {
                         var e = x
 
-                        while (e + 1 < gw && (if (pixelGrid > 0) order[smooth[base + e + 1]] == j else order[smooth[base + e + 1]] >= j)) e++
+                        while (e + 1 < gw && order[smooth[base + e + 1]] == j) e++
 
                         layerSegs[j].add(Seg(y, x, e))
                         x = e + 1
@@ -657,8 +657,7 @@ object ImagePlanner {
         }
 
         val baseColors = drawn.mapIndexed { j, cl ->
-            val curves = if (wantLines) LineArt.edges(gw, gh) { order[smooth[it]] >= j } else emptyList()
-            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, layerSegs[j], curves)
+            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, layerSegs[j])
         }
         // Nét viền vẽ đè lên cuối cùng bằng màu đen để hình sắc nét.
         val edgeSegs = if (edge != null) ImageAnalyzer.edgeSegs(edge, gw, gh) else emptyList()
