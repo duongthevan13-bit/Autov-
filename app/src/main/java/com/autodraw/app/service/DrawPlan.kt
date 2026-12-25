@@ -51,13 +51,15 @@ object DrawPlan {
     @Volatile
     var inset = 1
 
-    /** Cứ bao nhiêu hàng thì tô một nét (1 = tô mọi hàng). Cọ rộng hơn 1 hàng nên tô cách hàng vẫn kín. */
+    /** Khoảng cách (ô) giữa hai vòng xoáy. */
     @Volatile
     var rowStep = 2
 
-    /** Tô thêm lượt dọc (thưa) trước lượt ngang. Mặc định tắt để vẽ nhanh. */
+    /** Kiểu hoạ sĩ: tô nền, tán chỗ chuyển màu bằng bút 2 (cọ mềm), đi viền rồi chấm sáng sau cùng. */
     @Volatile
-    var verticalPass = false
+    var artist = false
+    private const val SOFT_PEN = 1 // bút thứ 2 trong HiPaint
+
     private const val PIXEL_PEN = 2 // bút thứ 3 trong game
     /** Vị trí số 5 trên thanh cỡ cọ, tính theo tỉ lệ từ đầu trái sang đầu phải. */
     private const val PIXEL_SIZE_F = 0.103f
@@ -113,86 +115,111 @@ object DrawPlan {
     }
 
     /**
-     * Chọn các ô cho TÂM cọ sao cho nét không lấn ra ngoài vùng màu: chỉ lấy ô cách mép hơn [r] ô.
-     * Chỗ hẹp hơn cọ thì lấy đường sống (ô xa mép nhất) để chi tiết nhỏ không bị mất.
+     * Tô mỗi mảng bằng các vòng ôm theo hình dạng của nó, đi từ giữa (vòng nhỏ) ra mép (vòng to).
+     * Vòng ngoài cùng cách mép [inset] ô để không lem. Ô nào các vòng không phủ tới thì tô bù ở cuối.
      */
-    private fun insetSegs(segs: List<ImagePlanner.Seg>, gw: Int, gh: Int, r: Int): List<ImagePlanner.Seg> {
-        if (r <= 0 || segs.isEmpty()) return segs
-        var x0 = gw
-        var x1 = 0
-        var y0 = gh
-        var y1 = 0
-        for (s in segs) {
-            x0 = min(x0, s.x0); x1 = max(x1, s.x1); y0 = min(y0, s.row); y1 = max(y1, s.row)
-        }
-        // Khung bao quanh vùng màu, chừa 1 ô viền (ngoài vùng) mỗi phía.
-        val w = x1 - x0 + 3
-        val h = y1 - y0 + 3
-        val far = w + h
-        val dist = IntArray(w * h)
-        for (s in segs) for (x in s.x0..s.x1) dist[(s.row - y0 + 1) * w + (x - x0 + 1)] = far
-        chamfer(dist, w, h)
-        // Khoảng cách tới phần lõi (ô cách mép hơn r).
-        val toCore = IntArray(w * h) { if (dist[it] > r) 0 else far }
-        chamfer(toCore, w, h)
+    private fun spiralSteps(
+        c: ImagePlanner.PlannedColor, gw: Int, gh: Int, canvas: RectF, cellW: Float, cellH: Float
+    ): List<Step> {
+        if (c.segs.isEmpty()) return lineSteps(c, canvas, cellW, cellH) // chỉ có đường (vd. lượt tán cọ mềm)
+        val mask = BooleanArray(gw * gh)
+        for (s in c.segs) for (x in s.x0..s.x1) mask[s.row * gw + x] = true
+        val cover = max(1, inset)
+        // Khoảng cách giữa hai vòng không được lớn hơn bề rộng cọ.
+        val gap = rowStep.coerceIn(1, 2 * cover + 1)
+        val seen = BooleanArray(gw * gh)
+        val queue = IntArray(gw * gh)
+        val out = ArrayList<Step>()
+        val rest = ArrayList<ImagePlanner.Seg>()
 
-        fun center(i: Int): Boolean {
-            val d = dist[i]
-            if (d == 0) return false
-            if (d > r) return true
-            if (toCore[i] <= r) return false // đã được nét ở phần lõi phủ tới
-            return d >= dist[i - 1] && d >= dist[i + 1] && d >= dist[i - w] && d >= dist[i + w] &&
-                d >= dist[i - w - 1] && d >= dist[i - w + 1] && d >= dist[i + w - 1] && d >= dist[i + w + 1]
-        }
-
-        val out = ArrayList<ImagePlanner.Seg>()
-        for (y in 1 until h - 1) {
-            var x = 1
-            while (x < w - 1) {
-                if (!center(y * w + x)) { x++; continue }
-                var end = x
-                while (end + 1 < w - 1 && center(y * w + end + 1)) end++
-                out.add(ImagePlanner.Seg(y + y0 - 1, x + x0 - 1, end + x0 - 1))
-                x = end + 1
+        for (start in mask.indices) {
+            if (!mask[start] || seen[start]) continue
+            // Gom một mảng liền nhau (8 hướng).
+            var head = 0
+            var tail = 0
+            queue[tail++] = start
+            seen[start] = true
+            var x0 = gw
+            var x1 = 0
+            var y0 = gh
+            var y1 = 0
+            while (head < tail) {
+                val i = queue[head++]
+                val x = i % gw
+                val y = i / gw
+                x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx !in 0 until gw || ny !in 0 until gh) continue
+                    val j = ny * gw + nx
+                    if (mask[j] && !seen[j]) {
+                        seen[j] = true
+                        queue[tail++] = j
+                    }
+                }
             }
+            val w = x1 - x0 + 3
+            val h = y1 - y0 + 3
+            val dist = IntArray(w * h)
+            for (k in 0 until tail) {
+                val i = queue[k]
+                dist[(i / gw - y0 + 1) * w + (i % gw - x0 + 1)] = w + h
+            }
+            chamfer(dist, w, h)
+            var deepest = 0
+            for (v in dist) deepest = max(deepest, v)
+
+            val rings = ArrayList<ImagePlanner.Line>()
+            var level = inset + 1
+            val levels = ArrayList<Int>()
+            while (level <= deepest) {
+                levels.add(level)
+                level += gap
+            }
+            for (lv in levels.asReversed()) {
+                rings.addAll(LineTracer.trace(BooleanArray(w * h) { dist[it] == lv }, w, h))
+            }
+
+            // Đánh dấu các ô vòng đã đi qua, rồi tìm ô còn hở.
+            val toRing = IntArray(w * h) { w + h }
+            for (ln in rings) {
+                for (p in 1 until ln.xy.size / 2) {
+                    val ax = ln.xy[2 * p - 2]
+                    val ay = ln.xy[2 * p - 1]
+                    val bx = ln.xy[2 * p] - ax
+                    val by = ln.xy[2 * p + 1] - ay
+                    val n = hypot(bx, by).toInt() + 1
+                    for (s in 0..n) {
+                        val px = (ax + bx * s / n).toInt().coerceIn(0, w - 1)
+                        val py = (ay + by * s / n).toInt().coerceIn(0, h - 1)
+                        toRing[py * w + px] = 0
+                    }
+                }
+            }
+            chamfer(toRing, w, h)
+            for (y in 1 until h - 1) {
+                var x = 1
+                while (x < w - 1) {
+                    fun open(i: Int) = dist[i] > 0 && toRing[i] > cover
+                    if (!open(y * w + x)) { x++; continue }
+                    var end = x
+                    while (end + 1 < w - 1 && open(y * w + end + 1)) end++
+                    rest.add(ImagePlanner.Seg(y + y0 - 1, x + x0 - 1, end + x0 - 1))
+                    x = end + 1
+                }
+            }
+
+            val moved = rings.map { ln ->
+                ImagePlanner.Line(FloatArray(ln.xy.size) { i -> ln.xy[i] + if (i % 2 == 0) x0 - 1 else y0 - 1 })
+            }
+            out.addAll(lineSteps(ImagePlanner.PlannedColor(c.rgb, c.h, c.s, c.v, c.segs, moved), canvas, cellW, cellH))
+        }
+
+        for (ch in buildChains(rest, gh, canvas, cellW, cellH)) {
+            out.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
         }
         return out
-    }
-
-    /**
-     * Giữ lại mỗi [step] hàng một đoạn. Đoạn ở hàng bị bỏ vẫn được giữ nếu có ô mà các hàng được giữ
-     * quanh đó không phủ tới (chi tiết mỏng không bị mất).
-     */
-    private fun thinRows(segs: List<ImagePlanner.Seg>, gw: Int, gh: Int, step: Int): List<ImagePlanner.Seg> {
-        if (step <= 1) return segs
-        val kept = BooleanArray(gw * gh)
-        for (s in segs) if (s.row % step == 0) for (x in s.x0..s.x1) kept[s.row * gw + x] = true
-        return segs.filter { s ->
-            s.row % step == 0 || (s.x0..s.x1).any { x ->
-                (maxOf(0, s.row - step + 1)..minOf(gh - 1, s.row + step - 1)).none { y -> kept[y * gw + x] }
-            }
-        }
-    }
-
-    /** Đường viền bên trong vùng màu, cách mép [r] ô. */
-    private fun contour(segs: List<ImagePlanner.Seg>, gw: Int, gh: Int, r: Int): List<ImagePlanner.Line> {
-        if (segs.isEmpty()) return emptyList()
-        var x0 = gw
-        var x1 = 0
-        var y0 = gh
-        var y1 = 0
-        for (s in segs) {
-            x0 = min(x0, s.x0); x1 = max(x1, s.x1); y0 = min(y0, s.row); y1 = max(y1, s.row)
-        }
-        val w = x1 - x0 + 3
-        val h = y1 - y0 + 3
-        val dist = IntArray(w * h)
-        for (s in segs) for (x in s.x0..s.x1) dist[(s.row - y0 + 1) * w + (x - x0 + 1)] = w + h
-        chamfer(dist, w, h)
-        val mask = BooleanArray(w * h) { dist[it] == r + 1 }
-        return LineTracer.trace(mask, w, h).map { ln ->
-            ImagePlanner.Line(FloatArray(ln.xy.size) { i -> ln.xy[i] + if (i % 2 == 0) x0 - 1 else y0 - 1 })
-        }
     }
 
     /** Khoảng cách kiểu bàn cờ tới ô gần nhất có giá trị 0 (quét xuôi rồi ngược). */
@@ -218,31 +245,6 @@ object DrawPlan {
                 if (x < w - 1) v = min(v, d[i + w + 1] + 1)
             }
             d[i] = v
-        }
-    }
-
-    /** Tô các ô của màu [c] bằng nét dọc: lật x/y rồi dùng lại cách nối nét ngang. */
-    private fun verticalSteps(
-        c: ImagePlanner.PlannedColor, gw: Int, gh: Int, canvas: RectF, cellW: Float, cellH: Float
-    ): List<Step> {
-        val mask = BooleanArray(gw * gh)
-        for (s in c.segs) for (x in s.x0..s.x1) mask[s.row * gw + x] = true
-        val columns = ArrayList<ImagePlanner.Seg>() // row = cột, x0..x1 = các hàng
-        // Chỉ đi 1 cột trong mỗi 3 cột: cọ đủ rộng để quét phần lớn khe hở.
-        for (x in 1 until gw step 3) {
-            var y = 0
-            while (y < gh) {
-                if (!mask[y * gw + x]) { y++; continue }
-                var end = y
-                while (end + 1 < gh && mask[(end + 1) * gw + x]) end++
-                columns.add(ImagePlanner.Seg(x, y, end))
-                y = end + 1
-            }
-        }
-        val flipped = RectF(canvas.top, canvas.left, canvas.bottom, canvas.right)
-        return buildChains(columns, gw, flipped, cellH, cellW).map { ch ->
-            val at = ImagePlanner.Seg(ch.first.x0, ch.first.row, ch.first.row)
-            Step.Stroke(ch.pts.map { PointF(it.y, it.x) }, (60 + ch.len * 0.9f).toLong(), at, c.rgb)
         }
     }
 
@@ -311,7 +313,7 @@ object DrawPlan {
                 go(linkX, curY)
                 val ny = yy(t)
                 go(linkX, ny)
-                                val a = xl(t)
+                val a = xl(t)
                 val b = xr(t)
                 if (abs(linkX - a) <= abs(linkX - b)) { go(a, ny); go(b, ny) } else { go(b, ny); go(a, ny) }
                 cur = nxt
@@ -320,7 +322,7 @@ object DrawPlan {
         }
         return chains
     }
-
+    
     fun toSteps(
         plan: ImagePlanner.Plan,
         cal: Calibration,
@@ -332,7 +334,9 @@ object DrawPlan {
         /** Giá trị H, S, V đang đặt trong HiPaint; được cập nhật khi xong để phần ảnh kế tiếp nối tiếp đúng. */
         state: FloatArray = FloatArray(4),
         /** Thêm bước kiểm tra chỗ chưa tô sau khi tô xong các màu (chỉ nét thủ công). */
-        verify: Boolean = false
+        verify: Boolean = false,
+        /** Loại bút dùng để tô (0 = bút thứ 1). */
+        pen: Int = LINE_PEN
     ): List<Step> {
         fun pt(t: Target): PointF {
             val p = cal.point(t)
@@ -436,8 +440,36 @@ object DrawPlan {
             }))
         }
 
+        // Chỉ lượt ngoài cùng (verify = true) mới làm các bước hoạ sĩ.
+        val painter = artist && verify && !auto && ImagePlanner.pixelGrid <= 0
+
+        /** Vẽ thêm một nhóm màu bằng bút [type], dùng lại toàn bộ cách đặt màu ở trên. */
+        fun extra(colors: List<ImagePlanner.PlannedColor>, type: Int) {
+            if (colors.isEmpty()) return
+            val st = floatArrayOf(hue.value, sat.value, vl.value, penMode.toFloat())
+            steps.addAll(
+                toSteps(ImagePlanner.Plan(gw, gh, colors, plan.preview), cal, w, h, canvas, false, brushMaxPx, st, pen = type)
+            )
+            hue.value = st[0]; sat.value = st[1]; vl.value = st[2]
+            penMode = st[3].toInt()
+        }
+
+        // Màu (chỉ số trong fills) của từng ô; -1 = không tô.
+        val fills = plan.colors.filter { !it.isOutline }
+        val grid = IntArray(gw * gh) { -1 }
+        if (painter) for ((n, col) in fills.withIndex()) for (s in col.segs) for (x in s.x0..s.x1) grid[s.row * gw + x] = n
+
+        var blended = false
+        fun finishFills() {
+            addVerify()
+            if (painter && !blended) {
+                blended = true
+                extra(blendColors(fills, grid, gw, gh), SOFT_PEN)
+            }
+        }
+
         for (c in plan.colors) {
-            if (c.isOutline) addVerify()
+            if (c.isOutline) finishFills()
             if (c.isOutline && c.lines.isEmpty()) continue
             if (c.isOutline && lineLayer) {
                 for (t in listOf(Target.BTN_LAYERS, Target.LAYER_PANEL_ADD, Target.CLOSE_EMPTY)) {
@@ -497,24 +529,12 @@ object DrawPlan {
             }
 
             if (!auto) {
-                if (penMode != LINE_PEN) {
-                    selectPen(LINE_PEN)
-                    penMode = LINE_PEN
+                if (penMode != pen) {
+                    selectPen(pen)
+                    penMode = pen
                 }
-                // Viết liền: các đoạn cùng màu nối nhau thành một nét, chỉ nhấc bút khi hết đường nối.
-                // Lượt 1 tô dọc, lượt 2 (bên dưới) tô ngang để bớt sót.
-                val inner = insetSegs(c.segs, gw, gh, inset)
-                if (verticalPass) {
-                    val col = ImagePlanner.PlannedColor(c.rgb, c.h, c.s, c.v, inner)
-                    steps.addAll(verticalSteps(col, gw, gh, canvas, cellW, cellH))
-                }
-                for (ch in buildChains(thinRows(inner, gw, gh, rowStep), gh, canvas, cellW, cellH, rowStep)) {
-                    steps.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
-                }
-                // Một nét liền chạy quanh mép (đã lùi vào) để mép tròn, không còn gai ở đầu nét ngang.
-                val edge = ImagePlanner.PlannedColor(c.rgb, c.h, c.s, c.v, c.segs, contour(c.segs, gw, gh, inset))
-                steps.addAll(lineSteps(edge, canvas, cellW, cellH))
-                steps.addAll(lineSteps(c, canvas, cellW, cellH))
+                // Tô kiểu xoáy: vòng nhỏ ở giữa lan dần ra mép.
+                steps.addAll(spiralSteps(c, gw, gh, canvas, cellW, cellH))
                 continue
             }
 
@@ -582,7 +602,8 @@ object DrawPlan {
                 if (thick.isNotEmpty()) { setSize(thickF); steps.addAll(thick) }
             }
         }
-        addVerify()
+        finishFills()
+        if (painter) extra(highlights(fills, grid, gw, gh), LINE_PEN) // chấm sáng đè lên trên cùng
         state[0] = hue.value; state[1] = sat.value; state[2] = vl.value
         if (state.size > 3) state[3] = penMode.toFloat()
         return steps
