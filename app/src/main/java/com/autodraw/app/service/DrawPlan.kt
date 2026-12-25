@@ -150,7 +150,7 @@ object DrawPlan {
             for (sg in runs) {
                 val left = canvas.left + (sg.x0 + 0.25f) * cellW
                 val right = canvas.left + (sg.x1 + 0.75f) * cellW
-                val pts = scribble(left, right, py, y, own, under, gw, gh, canvas.left, cellW, cellH)
+                val pts = doubleLine(left, right, py, y, own, under, gw, gh, canvas.left, cellW, cellH)
                 if (backward) pts.reverse()
                 var len = 0f
                 for (i in 1 until pts.size) len += hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
@@ -160,33 +160,35 @@ object DrawPlan {
         return out
     }
 
-    /** Biên độ nét nguệch ngoạc, tính theo chiều cao một hàng (0 = nét thẳng). */
-    private const val SCRIBBLE_AMP = 0.45f
+    /** Lượt về hạ xuống bao nhiêu so với lượt đi, tính theo chiều cao một hàng. */
+    private const val RETURN_DROP = 0.6f
 
     /**
-     * Nét zíc zắc nhẹ để các hàng bám vào nhau, đỡ vết sọc. Chỉ lắc sang hàng bên cạnh khi ô đó
-     * cùng màu (hoặc sẽ được màu sau đè lên) nên không lem ra ngoài. Mốc x tính chung cho mọi hàng
-     * để các nét liền kề chạy song song.
+     * Một cử chỉ gồm hai đường thẳng: đi ngang, rồi quay về thấp hơn một chút để chạm hàng dưới.
+     * Chỉ hạ xuống ở chỗ ô bên dưới cùng màu (hoặc sẽ được màu sau đè lên) nên không lem.
      */
-    private fun scribble(
+    private fun doubleLine(
         left: Float, right: Float, py: Float, row: Int, own: BooleanArray, under: BooleanArray,
         gw: Int, gh: Int, originX: Float, cellW: Float, cellH: Float
     ): ArrayList<PointF> {
-        val half = max(cellH * 1.2f, cellW * 0.75f)
-        val pts = ArrayList<PointF>()
-        pts.add(PointF(left, py))
-        var m = floor((left - originX) / half).toInt() + 1
-        while (originX + m * half < right) {
-            val px = originX + m * half
-            val gx = ((px - originX) / cellW).toInt().coerceIn(0, gw - 1)
-            val up = m % 2 == 0
-            val ny = if (up) row - 1 else row + 1
-            val free = ny in 0 until gh && (own[ny * gw + gx] || under[ny * gw + gx])
-            val off = if (free) cellH * SCRIBBLE_AMP else 0f
-            pts.add(PointF(px, if (up) py - off else py + off))
-            m++
+        fun cell(x: Float) = ((x - originX) / cellW).toInt().coerceIn(0, gw - 1)
+        fun dropAt(gx: Int): Float {
+            val i = (row + 1) * gw + gx
+            return if (row + 1 < gh && (own[i] || under[i])) cellH * RETURN_DROP else 0f
         }
-        pts.add(PointF(right, py))
+        val pts = arrayListOf(PointF(left, py), PointF(right, py))
+        val first = cell(left)
+        var gx = cell(right)
+        var x = right
+        while (gx >= first) {
+            val drop = dropAt(gx)
+            while (gx > first && dropAt(gx - 1) == drop) gx--
+            val end = max(left, originX + gx * cellW)
+            pts.add(PointF(x, py + drop))
+            pts.add(PointF(end, py + drop))
+            x = end
+            gx--
+        }
         return pts
     }
 
@@ -396,9 +398,9 @@ object DrawPlan {
             if (c.isOutline) addVerify()
             if (c.isOutline && c.lines.isEmpty()) continue
             if (c.isOutline && lineLayer) {
-                for (t in listOf(Target.BTN_LAYERS, Target.LAYER_PANEL_ADD, Target.CLOSE_EMPTY)) {
+                                for (t in listOf(Target.BTN_LAYERS, Target.LAYER_PANEL_ADD, Target.CLOSE_EMPTY)) {
                     val p = pt(t)
-                                        steps.add(Step.Tap(p.x, p.y))
+                    steps.add(Step.Tap(p.x, p.y))
                     steps.add(Step.Wait(1200))
                 }
             }
