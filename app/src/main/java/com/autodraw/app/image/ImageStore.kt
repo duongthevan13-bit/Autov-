@@ -174,7 +174,7 @@ object ImageStore {
     /** Hệ số tốc độ dùng để ước tính thời gian. */
     fun estimateSpeed(ctx: Context): Int = if (useShizuku(ctx)) shizukuSpeed(ctx) else 1
 
-    fun inset(ctx: Context): Int = prefs(ctx).getInt("inset", 3).coerceIn(0, 6)
+    fun inset(ctx: Context): Int = prefs(ctx).getInt("inset", 1).coerceIn(0, 6)
 
     fun setInset(ctx: Context, n: Int) = prefs(ctx).edit().putInt("inset", n).apply()
 
