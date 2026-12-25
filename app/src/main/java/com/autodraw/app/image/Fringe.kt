@@ -68,5 +68,54 @@ object Fringe {
             }
             if (pick >= 0) label[i] = pick
         }
+        mergeBlendColors(label, w, h, rgb)
+    }
+
+    /**
+     * Gộp cả MÀU pha còn sót: màu hầu như không có mảng đặc nào và nằm giữa hai màu đặc của tranh
+     * (vd. các sắc đỏ nhạt giữa đỏ và nền trắng) thì đổi sang màu đặc gần hơn.
+     */
+    private fun mergeBlendColors(label: IntArray, w: Int, h: Int, rgb: IntArray) {
+        val count = IntArray(rgb.size)
+        val core = IntArray(rgb.size)
+        for (i in label.indices) count[label[i]]++
+        for (y in 1 until h - 1) for (x in 1 until w - 1) {
+            val i = y * w + x
+            val l = label[i]
+            if (label[i - 1] == l && label[i + 1] == l && label[i - w] == l && label[i + w] == l) core[l]++
+        }
+        val solid = rgb.indices.filter { count[it] >= label.size / 200 && core[it] >= count[it] / 2 }
+        if (solid.size < 2) return
+
+        val map = IntArray(rgb.size) { it }
+        for (l in rgb.indices) {
+            if (count[l] == 0 || l in solid || core[l] >= count[l] / 4) continue
+            var best = MAX_OFF_LINE
+            for (a in solid) for (b in solid) {
+                if (a >= b) continue
+                val pr = Color.red(rgb[a])
+                val pg = Color.green(rgb[a])
+                val pb = Color.blue(rgb[a])
+                val dr = (Color.red(rgb[b]) - pr).toFloat()
+                val dg = (Color.green(rgb[b]) - pg).toFloat()
+                val db = (Color.blue(rgb[b]) - pb).toFloat()
+                val len = dr * dr + dg * dg + db * db
+                if (len < 3600f) continue
+                val er = (Color.red(rgb[l]) - pr).toFloat()
+                val eg = (Color.green(rgb[l]) - pg).toFloat()
+                val eb = (Color.blue(rgb[l]) - pb).toFloat()
+                val t = (er * dr + eg * dg + eb * db) / len
+                if (t < 0f || t > 1f) continue
+                val xr = er - t * dr
+                val xg = eg - t * dg
+                val xb = eb - t * db
+                val off = kotlin.math.sqrt(xr * xr + xg * xg + xb * xb)
+                if (off < best) {
+                    best = off
+                    map[l] = if (t < 0.5f) a else b
+                }
+            }
+        }
+        for (i in label.indices) label[i] = map[label[i]]
     }
 }
