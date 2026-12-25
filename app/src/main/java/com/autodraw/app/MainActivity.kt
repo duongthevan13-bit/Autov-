@@ -280,14 +280,6 @@ class MainActivity : Activity() {
             isChecked = ImageStore.lineLayer(this@MainActivity)
             setOnCheckedChangeListener { _, on -> ImageStore.setLineLayer(this@MainActivity, on) }
         })
-        settings.addView(android.widget.CheckBox(this).apply {
-            text = "Tô thêm lượt dọc (ít sót hơn, lâu hơn)"
-            isChecked = ImageStore.verticalPass(this@MainActivity)
-            setOnCheckedChangeListener { _, on ->
-                ImageStore.setVerticalPass(this@MainActivity, on)
-                refreshPreview()
-            }
-        })
         settings.addView(text("Lùi nét vào trong mép (chống lem)", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
         settings.addView(text("Còn lem thì tăng số; hở khe giữa hai màu thì giảm.", 11f, false, muted))
         settings.addView(Spinner(this).apply {
@@ -306,13 +298,13 @@ class MainActivity : Activity() {
                 }
             }
         })
-        settings.addView(text("Khoảng cách giữa các nét tô", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
+        settings.addView(text("Khoảng cách giữa các vòng tô", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
         settings.addView(text("Số lớn thì vẽ nhanh hơn; bị sọc hở thì chọn số nhỏ hơn.", 11f, false, muted))
         settings.addView(Spinner(this).apply {
             this.adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_item,
-                listOf("1 hàng (kín nhất, lâu)", "2 hàng (nhanh)", "3 hàng (nhanh nhất)")
+                listOf("1 ô (kín nhất, lâu)", "2 ô (nhanh)", "3 ô (nhanh nhất)")
             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             setSelection(ImageStore.rowStep(this@MainActivity) - 1)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -322,6 +314,14 @@ class MainActivity : Activity() {
                     ImageStore.setRowStep(this@MainActivity, position + 1)
                     refreshPreview()
                 }
+            }
+        })
+        settings.addView(android.widget.CheckBox(this).apply {
+            text = "Vẽ kiểu hoạ sĩ (thử): bút 2 là cọ mềm"
+            isChecked = ImageStore.artist(this@MainActivity)
+            setOnCheckedChangeListener { _, on ->
+                ImageStore.setArtist(this@MainActivity, on)
+                refreshPreview()
             }
         })
         settings.addView(text("Phân tích ảnh thông minh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
@@ -634,8 +634,8 @@ class MainActivity : Activity() {
                     )
                     // Chỉ xử lý phần 1 để ước tính (các phần còn lại tương tự); xem phần khác khi bấm vào hình.
                     com.autodraw.app.service.DrawPlan.rowStep = ImageStore.rowStep(ctx)
+                    com.autodraw.app.service.DrawPlan.artist = ImageStore.artist(ctx)
                     com.autodraw.app.service.DrawPlan.inset = ImageStore.inset(ctx)
-                    com.autodraw.app.service.DrawPlan.verticalPass = ImageStore.verticalPass(ctx)
                     val (plan, steps) = ss.stepsFor(0)
                     val n = ss.count
                     val ms = DrawPlan.estimateMs(steps, DrawPlan.strokeTimeScale(ctx), ImageStore.estimateSpeed(ctx)) * n + ss.frameOverheadMs()
@@ -808,10 +808,6 @@ class MainActivity : Activity() {
             setColor(if (on) 0xFFE0F2F1.toInt() else 0xFFFFF3E0.toInt())
             cornerRadius = 12 * resources.displayMetrics.density
         }
-            }
-
-    private companion object {
-        const val REQ_IMAGE = 1001
     }
-}
- 
+
+    pr
