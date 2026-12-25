@@ -52,17 +52,6 @@ sealed class Step {
     ) : Step()
 }
 
-/** Chi phí ước tính (ms) của một bước, cùng công thức với DrawPlan.estimateMs: thời lượng + ~80ms trễ. */
-fun stepCostMs(step: Step, strokeScale: Float = 1f): Long = 80L + when (step) {
-    is Step.Stroke -> if (step.seg != null) (step.durationMs * strokeScale.coerceIn(0.5f, 3f)).toLong() else step.durationMs
-    is Step.Wait -> step.ms
-    is Step.Tap -> 40L
-    is Step.CheckColor -> 700L
-    is Step.Part -> 0L
-    is Step.Load -> 0L
-    is Step.NextTab -> 1500L
-    is Step.Verify -> 2000L
-}
 
 /** 75 giây → "01:15"; từ 1 giờ trở lên → "1:02:03". */
 fun formatDuration(ms: Long): String {
@@ -132,6 +121,7 @@ class GestureRunner(private val service: AccessibilityService) {
     private var curStartedAt = 0L
     /** Hệ số chỉ được thay đổi giữa hai lượt vẽ để tổng thời gian của một lượt luôn nhất quán. */
     private var strokeScale = DrawPlan.strokeTimeScale(service)
+    private var speed = 1
     private var measuredStrokeMs = 0L
     private var predictedStrokeMs = 0L
     private var measuredStrokeCount = 0
@@ -153,6 +143,7 @@ class GestureRunner(private val service: AccessibilityService) {
         queue.addAll(steps)
         retries = 0
         lastError = null
+        speed = DrawPlan.speedOf(service)
         strokeScale = DrawPlan.strokeTimeScale(service)
         measuredStrokeMs = 0L
         predictedStrokeMs = 0L
@@ -184,6 +175,7 @@ class GestureRunner(private val service: AccessibilityService) {
     /** Dừng khẩn cấp: xoá hàng đợi, bỏ qua kết quả của cử chỉ đang chạy. */
     fun stop() {
         generation++
+        saveStrokeCalibration()
         ShizukuInput.cancel()
         queue.clear()
         queuedMs = 0L
@@ -249,7 +241,7 @@ class GestureRunner(private val service: AccessibilityService) {
                 } else {
                     val speed = if (step.seg != null) ImageStore.shizukuSpeed(service) else 1
                     dispatch(step, gen, pts, step.durationMs.coerceAtLeast(1L), speed)
-                }
+                                    }
             }
         }
     }
@@ -443,9 +435,10 @@ class GestureRunner(private val service: AccessibilityService) {
 
         if (success) {
             retries = 0
-            if (state == State.RUNNING && step is Step.Stroke && step.seg != null) {
-                measuredStrokeMs += (SystemClock.elapsedRealtime() - curStartedAt).coerceAtLeast(1L)
-                predictedStrokeMs += stepCostMs(step, strokeScale)
+            // Đo mọi bước (nét, mở bảng màu, chờ) để tỉ lệ sát với cả lượt vẽ.
+            if (state == State.RUNNING && step !is Step.Load) {
+                measuredStrokeMs += SystemClock.elapsedRealtime() - curStartedAt + GAP_MS
+                predictedStrokeMs += DrawPlan.baseCostMs(step, speed)
                 measuredStrokeCount++
             }
             onStepCompleted?.invoke(step)
@@ -467,15 +460,15 @@ class GestureRunner(private val service: AccessibilityService) {
         if (state == State.RUNNING) handler.postDelayed({ next() }, GAP_MS)
     }
 
-    /** Lưu hiệu chuẩn khi lượt vẽ hoàn tất; không học từ lượt bị người dùng dừng giữa chừng. */
+    private fun stepCostMs(step: Step, factor: Float): Long =
+        (DrawPlan.baseCostMs(step, speed) * factor).toLong()
+
+    /** Lưu tỉ lệ thời gian thật / tính toán (kể cả lượt dừng giữa chừng, nếu đã đủ dài). */
     private fun saveStrokeCalibration() {
-        if (measuredStrokeCount < 8 || predictedStrokeMs <= 0L) return
-        if (ImageStore.useShizuku(service) && ImageStore.shizukuSpeed(service) > 1) return
+        if (measuredStrokeCount < 50 || predictedStrokeMs <= 0L) return
         val observed = (measuredStrokeMs.toDouble() / predictedStrokeMs.toDouble()).toFloat()
-            .coerceIn(0.5f, 3f)
-        val updated = (strokeScale * 0.65f + observed * 0.35f).coerceIn(0.5f, 3f)
-        service.applicationContext.getSharedPreferences("draw_timing", android.content.Context.MODE_PRIVATE)
-            .edit().putFloat("stroke_scale", updated).apply()
+        DrawPlan.saveTimeScale(service, speed, observed)
+        measuredStrokeCount = 0
     }
 
     private companion object {
