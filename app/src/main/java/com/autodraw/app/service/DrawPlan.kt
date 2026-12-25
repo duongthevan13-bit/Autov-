@@ -150,12 +150,44 @@ object DrawPlan {
             for (sg in runs) {
                 val left = canvas.left + (sg.x0 + 0.25f) * cellW
                 val right = canvas.left + (sg.x1 + 0.75f) * cellW
-                val pts = if (backward) listOf(PointF(right, py), PointF(left, py))
-                else listOf(PointF(left, py), PointF(right, py))
-                out.add(Step.Stroke(pts, (60 + (right - left) * 0.9f).toLong(), sg, c.rgb))
+                val pts = scribble(left, right, py, y, own, under, gw, gh, canvas.left, cellW, cellH)
+                if (backward) pts.reverse()
+                var len = 0f
+                for (i in 1 until pts.size) len += hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+                out.add(Step.Stroke(pts, (60 + len * 0.9f).toLong(), sg, c.rgb))
             }
         }
         return out
+    }
+
+    /** Biên độ nét nguệch ngoạc, tính theo chiều cao một hàng (0 = nét thẳng). */
+    private const val SCRIBBLE_AMP = 0.45f
+
+    /**
+     * Nét zíc zắc nhẹ để các hàng bám vào nhau, đỡ vết sọc. Chỉ lắc sang hàng bên cạnh khi ô đó
+     * cùng màu (hoặc sẽ được màu sau đè lên) nên không lem ra ngoài. Mốc x tính chung cho mọi hàng
+     * để các nét liền kề chạy song song.
+     */
+    private fun scribble(
+        left: Float, right: Float, py: Float, row: Int, own: BooleanArray, under: BooleanArray,
+        gw: Int, gh: Int, originX: Float, cellW: Float, cellH: Float
+    ): ArrayList<PointF> {
+        val half = max(cellH * 1.2f, cellW * 0.75f)
+        val pts = ArrayList<PointF>()
+        pts.add(PointF(left, py))
+        var m = floor((left - originX) / half).toInt() + 1
+        while (originX + m * half < right) {
+            val px = originX + m * half
+            val gx = ((px - originX) / cellW).toInt().coerceIn(0, gw - 1)
+            val up = m % 2 == 0
+            val ny = if (up) row - 1 else row + 1
+            val free = ny in 0 until gh && (own[ny * gw + gx] || under[ny * gw + gx])
+            val off = if (free) cellH * SCRIBBLE_AMP else 0f
+            pts.add(PointF(px, if (up) py - off else py + off))
+            m++
+        }
+        pts.add(PointF(right, py))
+        return pts
     }
 
     private fun lum(rgb: Int): Int =
@@ -366,7 +398,7 @@ object DrawPlan {
             if (c.isOutline && lineLayer) {
                 for (t in listOf(Target.BTN_LAYERS, Target.LAYER_PANEL_ADD, Target.CLOSE_EMPTY)) {
                     val p = pt(t)
-                    steps.add(Step.Tap(p.x, p.y))
+                                        steps.add(Step.Tap(p.x, p.y))
                     steps.add(Step.Wait(1200))
                 }
             }
@@ -385,7 +417,10 @@ object DrawPlan {
                 s.value = to
             }
             // Đọc màu thật trong ô xem trước (khi bảng màu còn mở) để biết chỉnh có đúng không.
-            steps.add(Step.CheckColor(preview.x, preview.y, c.rgb))
+            val bars = floatArrayOf(
+                hue.min.x, hue.max.x, hue.y, sat.min.x, sat.max.x, sat.y, vl.min.x, vl.max.x, vl.y
+            )
+            steps.add(Step.CheckColor(preview.x, preview.y, c.rgb, bars, targets))
             steps.add(Step.Tap(close.x, close.y))
             steps.add(Step.Wait(900))
 
