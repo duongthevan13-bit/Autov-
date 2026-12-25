@@ -532,6 +532,7 @@ class OverlayController(
         val maxRamMb = ImageStore.maxRamMb(service)
         DrawPlan.verticalPass = ImageStore.verticalPass(service)
         DrawPlan.inset = ImageStore.inset(service)
+        DrawPlan.rowStep = ImageStore.rowStep(service)
         DrawPlan.lineLayer = testBmp == null && parts == 1 && ImageStore.lineLayer(service)
         building = true
         showBuildingLabel()
