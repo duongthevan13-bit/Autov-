@@ -167,6 +167,17 @@ object ImageStore {
 
     fun setLineLayer(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("line_layer", on).apply()
 
+    fun verticalPass(ctx: Context): Boolean = prefs(ctx).getBoolean("vertical_pass", false)
+
+    fun setVerticalPass(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("vertical_pass", on).apply()
+
+    /** Hệ số tốc độ dùng để ước tính thời gian. */
+    fun estimateSpeed(ctx: Context): Int = if (useShizuku(ctx)) shizukuSpeed(ctx) else 1
+
+    fun inset(ctx: Context): Int = prefs(ctx).getInt("inset", 3).coerceIn(0, 6)
+
+    fun setInset(ctx: Context, n: Int) = prefs(ctx).edit().putInt("inset", n).apply()
+
     /** Gửi nét vẽ qua Shizuku thay cho cử chỉ Trợ năng. */
     fun useShizuku(ctx: Context): Boolean = prefs(ctx).getBoolean("use_shizuku", false)
 
