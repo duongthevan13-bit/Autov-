@@ -6,6 +6,7 @@ import android.graphics.RectF
 import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Target
 import com.autodraw.app.image.ImagePlanner
+import com.autodraw.app.image.ImageStore
 import com.autodraw.app.image.LineTracer
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -49,6 +50,10 @@ object DrawPlan {
     /** Số ô mà tâm nét lùi vào trong mép vùng màu (khoảng nửa bề rộng cọ). 0 = không lùi. */
     @Volatile
     var inset = 1
+
+    /** Cứ bao nhiêu hàng thì tô một nét (1 = tô mọi hàng). Cọ rộng hơn 1 hàng nên tô cách hàng vẫn kín. */
+    @Volatile
+    var rowStep = 2
 
     /** Tô thêm lượt dọc (thưa) trước lượt ngang. Mặc định tắt để vẽ nhanh. */
     @Volatile
@@ -154,6 +159,21 @@ object DrawPlan {
         return out
     }
 
+    /**
+     * Giữ lại mỗi [step] hàng một đoạn. Đoạn ở hàng bị bỏ vẫn được giữ nếu có ô mà các hàng được giữ
+     * quanh đó không phủ tới (chi tiết mỏng không bị mất).
+     */
+    private fun thinRows(segs: List<ImagePlanner.Seg>, gw: Int, gh: Int, step: Int): List<ImagePlanner.Seg> {
+        if (step <= 1) return segs
+        val kept = BooleanArray(gw * gh)
+        for (s in segs) if (s.row % step == 0) for (x in s.x0..s.x1) kept[s.row * gw + x] = true
+        return segs.filter { s ->
+            s.row % step == 0 || (s.x0..s.x1).any { x ->
+                (maxOf(0, s.row - step + 1)..minOf(gh - 1, s.row + step - 1)).none { y -> kept[y * gw + x] }
+            }
+        }
+    }
+
     /** Đường viền bên trong vùng màu, cách mép [r] ô. */
     private fun contour(segs: List<ImagePlanner.Seg>, gw: Int, gh: Int, r: Int): List<ImagePlanner.Line> {
         if (segs.isEmpty()) return emptyList()
@@ -231,7 +251,9 @@ object DrawPlan {
      * đi hết đoạn này rồi xuống hàng dưới tại chỗ hai đoạn chồng nhau (nên không tô lấn sang màu khác) và đi tiếp.
      * Bút chỉ "nhảy" (nét mới) khi không còn đoạn cùng màu nối được.
      */
-    private fun buildChains(segs: List<ImagePlanner.Seg>, gh: Int, canvas: RectF, cellW: Float, cellH: Float): List<Chain> {
+    private fun buildChains(
+        segs: List<ImagePlanner.Seg>, gh: Int, canvas: RectF, cellW: Float, cellH: Float, reach: Int = 1
+    ): List<Chain> {
         if (segs.isEmpty()) return emptyList()
         val sorted = segs.sortedWith(compareBy({ it.row }, { it.x0 }))
         val n = sorted.size
@@ -261,23 +283,24 @@ object DrawPlan {
             go(xr(sorted[i]), curY)
             while (len < MAX_CHAIN_PX) {
                 val sg = sorted[cur]
-                val r2 = sg.row + 1
-                if (r2 >= gh) break
-                // Tìm (nhị phân) đoạn đầu tiên ở hàng dưới có x1 >= sg.x0, rồi lấy đoạn chưa dùng chồng lên sg.
-                var lo = rowStart[r2]
-                var hi = rowStart[r2 + 1]
-                while (lo < hi) {
-                    val mid = (lo + hi) ushr 1
-                    if (sorted[mid].x1 >= sg.x0) hi = mid else lo = mid + 1
-                }
+                // Tìm đoạn chưa dùng, chồng lên sg, ở hàng gần nhất bên dưới (cách tối đa [reach] hàng).
                 var nxt = -1
-                var j = lo
-                val end = rowStart[r2 + 1]
-                while (j < end) {
-                    val t = sorted[j]
-                    if (t.x0 > sg.x1) break
-                    if (!used[j]) { nxt = j; break }
-                    j++
+                var r2 = sg.row + 1
+                while (nxt < 0 && r2 < gh && r2 <= sg.row + reach) {
+                    // Tìm (nhị phân) đoạn đầu tiên của hàng có x1 >= sg.x0.
+                    var lo = rowStart[r2]
+                    var hi = rowStart[r2 + 1]
+                    while (lo < hi) {
+                        val mid = (lo + hi) ushr 1
+                        if (sorted[mid].x1 >= sg.x0) hi = mid else lo = mid + 1
+                    }
+                    var j = lo
+                    while (j < rowStart[r2 + 1]) {
+                        if (sorted[j].x0 > sg.x1) break
+                        if (!used[j]) { nxt = j; break }
+                        j++
+                    }
+                    r2++
                 }
                 if (nxt < 0) break
                 val t = sorted[nxt]
@@ -288,13 +311,13 @@ object DrawPlan {
                 go(linkX, curY)
                 val ny = yy(t)
                 go(linkX, ny)
-                val a = xl(t)
+                                val a = xl(t)
                 val b = xr(t)
                 if (abs(linkX - a) <= abs(linkX - b)) { go(a, ny); go(b, ny) } else { go(b, ny); go(a, ny) }
                 cur = nxt
             }
             chains.add(Chain(pts, len, sorted[i]))
-                    }
+        }
         return chains
     }
 
@@ -485,7 +508,7 @@ object DrawPlan {
                     val col = ImagePlanner.PlannedColor(c.rgb, c.h, c.s, c.v, inner)
                     steps.addAll(verticalSteps(col, gw, gh, canvas, cellW, cellH))
                 }
-                for (ch in buildChains(inner, gh, canvas, cellW, cellH)) {
+                for (ch in buildChains(thinRows(inner, gw, gh, rowStep), gh, canvas, cellW, cellH, rowStep)) {
                     steps.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
                 }
                 // Một nét liền chạy quanh mép (đã lùi vào) để mép tròn, không còn gai ở đầu nét ngang.
@@ -565,25 +588,37 @@ object DrawPlan {
         return steps
     }
 
-    /** Hệ số thời gian nét đã học từ các thao tác vẽ thực tế trên thiết bị này. */
+    /** Tốc độ nét đang dùng (chỉ Shizuku mới tăng tốc được). */
+    fun speedOf(context: Context): Int = ImageStore.estimateSpeed(context)
+
+    /** Tỉ lệ thời gian thật / tính toán đã đo trên máy này, lưu riêng cho từng mức tốc độ. */
     fun strokeTimeScale(context: Context): Float = context.applicationContext
         .getSharedPreferences("draw_timing", Context.MODE_PRIVATE)
-        .getFloat("stroke_scale", 1f)
-        .coerceIn(0.5f, 3f)
+        .getFloat("factor_${speedOf(context)}", 1f)
+        .coerceIn(0.3f, 4f)
 
-    /** Ước lượng theo đúng hàng đợi GestureRunner; chỉ thời lượng nét được hiệu chuẩn theo thiết bị. */
-    fun estimateMs(steps: List<Step>, strokeScale: Float = 1f, speed: Int = 1): Long = steps.sumOf {
-        when (it) {
-            is Step.Stroke -> if (it.seg != null) (it.durationMs * strokeScale.coerceIn(0.5f, 3f) / speed).toLong() else it.durationMs
-            is Step.Wait -> it.ms
-            is Step.Tap -> 40L
-            is Step.CheckColor -> 700L
-            is Step.Part -> 0L
-            is Step.Load -> 0L
-            is Step.NextTab -> 1500L
-            is Step.Verify -> 2000L
-        } + 80L
+    fun saveTimeScale(context: Context, speed: Int, factor: Float) {
+        context.applicationContext.getSharedPreferences("draw_timing", Context.MODE_PRIVATE)
+            .edit().putFloat("factor_$speed", factor.coerceIn(0.3f, 4f)).apply()
     }
+
+    /** Thời gian tính toán của một bước, gồm cả độ trễ giữa hai bước. */
+    fun baseCostMs(step: Step, speed: Int): Long = 80L + when (step) {
+        // Cùng quy tắc rút ngắn nét như GestureRunner: không dưới 24ms.
+        is Step.Stroke -> if (step.seg != null && speed > 1) {
+            (step.durationMs / speed).coerceAtLeast(min(step.durationMs, 24L))
+        } else step.durationMs
+        is Step.Wait -> step.ms
+        is Step.Tap -> 40L
+        is Step.CheckColor -> 700L
+        is Step.Part -> 0L
+        is Step.Load -> 0L
+        is Step.NextTab -> 1500L
+        is Step.Verify -> 2000L
+    }
+
+    fun estimateMs(steps: List<Step>, strokeScale: Float = 1f, speed: Int = 1): Long =
+        (steps.sumOf { baseCostMs(it, speed) } * strokeScale).toLong()
 
     /** Số nét vẽ thật (không tính thao tác chỉnh màu / cỡ cọ). */
     fun drawStrokeCount(steps: List<Step>): Int = steps.count { it is Step.Stroke && it.seg != null }
