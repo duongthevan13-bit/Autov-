@@ -44,6 +44,14 @@ object DrawPlan {
     /** Đặt trước mỗi lượt vẽ: thêm một lớp mới trong HiPaint rồi mới vẽ viền. */
     @Volatile
     var lineLayer = false
+
+    /** Số ô mà tâm nét lùi vào trong mép vùng màu (khoảng nửa bề rộng cọ). 0 = không lùi. */
+    @Volatile
+    var inset = 3
+
+    /** Tô thêm lượt dọc (thưa) trước lượt ngang. Mặc định tắt để vẽ nhanh. */
+    @Volatile
+    var verticalPass = false
     private const val PIXEL_PEN = 2 // bút thứ 3 trong game
     /** Vị trí số 5 trên thanh cỡ cọ, tính theo tỉ lệ từ đầu trái sang đầu phải. */
     private const val PIXEL_SIZE_F = 0.103f
@@ -98,6 +106,79 @@ object DrawPlan {
         return out
     }
 
+    /**
+     * Chọn các ô cho TÂM cọ sao cho nét không lấn ra ngoài vùng màu: chỉ lấy ô cách mép hơn [r] ô.
+     * Chỗ hẹp hơn cọ thì lấy đường sống (ô xa mép nhất) để chi tiết nhỏ không bị mất.
+     */
+    private fun insetSegs(segs: List<ImagePlanner.Seg>, gw: Int, gh: Int, r: Int): List<ImagePlanner.Seg> {
+        if (r <= 0 || segs.isEmpty()) return segs
+        var x0 = gw
+        var x1 = 0
+        var y0 = gh
+        var y1 = 0
+        for (s in segs) {
+            x0 = min(x0, s.x0); x1 = max(x1, s.x1); y0 = min(y0, s.row); y1 = max(y1, s.row)
+        }
+        // Khung bao quanh vùng màu, chừa 1 ô viền (ngoài vùng) mỗi phía.
+        val w = x1 - x0 + 3
+        val h = y1 - y0 + 3
+        val far = w + h
+        val dist = IntArray(w * h)
+        for (s in segs) for (x in s.x0..s.x1) dist[(s.row - y0 + 1) * w + (x - x0 + 1)] = far
+        chamfer(dist, w, h)
+        // Khoảng cách tới phần lõi (ô cách mép hơn r).
+        val toCore = IntArray(w * h) { if (dist[it] > r) 0 else far }
+        chamfer(toCore, w, h)
+
+        fun center(i: Int): Boolean {
+            val d = dist[i]
+            if (d == 0) return false
+            if (d > r) return true
+            if (toCore[i] <= r) return false // đã được nét ở phần lõi phủ tới
+            return d >= dist[i - 1] && d >= dist[i + 1] && d >= dist[i - w] && d >= dist[i + w] &&
+                d >= dist[i - w - 1] && d >= dist[i - w + 1] && d >= dist[i + w - 1] && d >= dist[i + w + 1]
+        }
+
+        val out = ArrayList<ImagePlanner.Seg>()
+        for (y in 1 until h - 1) {
+            var x = 1
+            while (x < w - 1) {
+                if (!center(y * w + x)) { x++; continue }
+                var end = x
+                while (end + 1 < w - 1 && center(y * w + end + 1)) end++
+                out.add(ImagePlanner.Seg(y + y0 - 1, x + x0 - 1, end + x0 - 1))
+                x = end + 1
+            }
+        }
+        return out
+    }
+
+    /** Khoảng cách kiểu bàn cờ tới ô gần nhất có giá trị 0 (quét xuôi rồi ngược). */
+    private fun chamfer(d: IntArray, w: Int, h: Int) {
+        for (y in 0 until h) for (x in 0 until w) {
+            val i = y * w + x
+            var v = d[i]
+            if (x > 0) v = min(v, d[i - 1] + 1)
+            if (y > 0) {
+                v = min(v, d[i - w] + 1)
+                if (x > 0) v = min(v, d[i - w - 1] + 1)
+                if (x < w - 1) v = min(v, d[i - w + 1] + 1)
+            }
+            d[i] = v
+        }
+        for (y in h - 1 downTo 0) for (x in w - 1 downTo 0) {
+            val i = y * w + x
+            var v = d[i]
+            if (x < w - 1) v = min(v, d[i + 1] + 1)
+            if (y < h - 1) {
+                v = min(v, d[i + w] + 1)
+                if (x > 0) v = min(v, d[i + w - 1] + 1)
+                if (x < w - 1) v = min(v, d[i + w + 1] + 1)
+            }
+            d[i] = v
+        }
+    }
+
     /** Tô các ô của màu [c] bằng nét dọc: lật x/y rồi dùng lại cách nối nét ngang. */
     private fun verticalSteps(
         c: ImagePlanner.PlannedColor, gw: Int, gh: Int, canvas: RectF, cellW: Float, cellH: Float
@@ -105,7 +186,8 @@ object DrawPlan {
         val mask = BooleanArray(gw * gh)
         for (s in c.segs) for (x in s.x0..s.x1) mask[s.row * gw + x] = true
         val columns = ArrayList<ImagePlanner.Seg>() // row = cột, x0..x1 = các hàng
-        for (x in 0 until gw) {
+        // Chỉ đi 1 cột trong mỗi 3 cột: cọ đủ rộng để quét phần lớn khe hở.
+        for (x in 1 until gw step 3) {
             var y = 0
             while (y < gh) {
                 if (!mask[y * gw + x]) { y++; continue }
@@ -199,7 +281,7 @@ object DrawPlan {
         cal: Calibration,
         w: Int,
         h: Int,
-        canvas: RectF,
+                canvas: RectF,
         auto: Boolean = false,
         brushMaxPx: Int = 100,
         /** Giá trị H, S, V đang đặt trong HiPaint; được cập nhật khi xong để phần ảnh kế tiếp nối tiếp đúng. */
@@ -375,11 +457,14 @@ object DrawPlan {
                 }
                 // Viết liền: các đoạn cùng màu nối nhau thành một nét, chỉ nhấc bút khi hết đường nối.
                 // Lượt 1 tô dọc, lượt 2 (bên dưới) tô ngang để bớt sót.
-                steps.addAll(verticalSteps(c, gw, gh, canvas, cellW, cellH))
-                for (ch in buildChains(c.segs, gh, canvas, cellW, cellH)) {
+                val inner = insetSegs(c.segs, gw, gh, inset)
+                if (verticalPass) {
+                    val col = ImagePlanner.PlannedColor(c.rgb, c.h, c.s, c.v, inner)
+                    steps.addAll(verticalSteps(col, gw, gh, canvas, cellW, cellH))
+                }
+                for (ch in buildChains(inner, gh, canvas, cellW, cellH)) {
                     steps.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
                 }
-                // Đi thêm đường cong quanh mép mảng cho bớt răng cưa.
                 steps.addAll(lineSteps(c, canvas, cellW, cellH))
                 continue
             }
@@ -461,9 +546,9 @@ object DrawPlan {
         .coerceIn(0.5f, 3f)
 
     /** Ước lượng theo đúng hàng đợi GestureRunner; chỉ thời lượng nét được hiệu chuẩn theo thiết bị. */
-    fun estimateMs(steps: List<Step>, strokeScale: Float = 1f): Long = steps.sumOf {
+    fun estimateMs(steps: List<Step>, strokeScale: Float = 1f, speed: Int = 1): Long = steps.sumOf {
         when (it) {
-            is Step.Stroke -> if (it.seg != null) (it.durationMs * strokeScale.coerceIn(0.5f, 3f)).toLong() else it.durationMs
+            is Step.Stroke -> if (it.seg != null) (it.durationMs * strokeScale.coerceIn(0.5f, 3f) / speed).toLong() else it.durationMs
             is Step.Wait -> it.ms
             is Step.Tap -> 40L
             is Step.CheckColor -> 700L
