@@ -36,7 +36,10 @@ object PartPlanner {
         val rows: Int
         val count: Int
         private val dark: Boolean
-        private val aspect = canvas.width() / canvas.height()
+        /** Vùng vẽ thật: khung nhỏ lại theo đúng tỉ lệ ảnh (ảnh dài, ảnh ngang đều nằm trọn, không vẽ phần lề). */
+        private val area: RectF
+        private val aspect: Float
+        private val areaRows: Int
         private val state = FloatArray(4) // H, S, V đang đặt trong HiPaint và số thứ tự loại bút đang chọn (0 = bút thứ 1), nối tiếp giữa các phần
 
         init {
@@ -44,13 +47,23 @@ object PartPlanner {
             cols = lay.first
             rows = lay.second
             count = cols * rows
+            // Tỉ lệ của MỘT phần ảnh sẽ được vẽ trong khung.
+            val tileAspect = (bmp.width.toFloat() / cols) / (bmp.height.toFloat() / rows)
+            val aw = min(canvas.width(), canvas.height() * tileAspect)
+            val ah = aw / tileAspect
+            val left = canvas.centerX() - aw / 2f
+            val top = canvas.centerY() - ah / 2f
+            area = RectF(left, top, left + aw, top + ah)
+            aspect = aw / ah
+            // Giữ cỡ ô lưới như cũ khi khung bị thấp lại (ảnh ngang). 0 = tự tính theo độ chi tiết.
+            areaRows = if (gridRows > 0) (gridRows * ah / canvas.height()).toInt().coerceAtLeast(8) else 0
             dark = ImagePlanner.isDarkBackground(bmp) // quyết định chung cho cả ảnh để các phần đồng nhất
         }
 
         /** Chỉ gom màu phần [i] (để xem trước), không dựng bước vẽ. */
         fun planOnly(i: Int): ImagePlanner.Plan {
             val tile = ImagePlanner.crop(bmp, cols, rows, i)
-            return ImagePlanner.plan(tile, aspect, detail, gridRows, fit, dark, maxQuality, maxRamMb, ultraRows = ultraRowsAllowed)
+            return ImagePlanner.plan(tile, aspect, detail, areaRows, fit, dark, maxQuality, maxRamMb, ultraRows = ultraRowsAllowed)
         }
 
         /**
@@ -64,7 +77,7 @@ object PartPlanner {
             val steps = ArrayList<Step>()
             if (i > 0) steps.addAll(newFrameSteps(i))
             steps.add(Step.Part(i))
-            steps.addAll(DrawPlan.toSteps(plan, cal, w, h, canvas, auto, brushMax, state, verify = true))
+            steps.addAll(DrawPlan.toSteps(plan, cal, w, h, area, auto, brushMax, state, verify = true))
             if (i + 1 < count) steps.add(Step.Load(i + 1))
             return plan to steps
         }
