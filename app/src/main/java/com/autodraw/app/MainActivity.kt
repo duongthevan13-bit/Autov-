@@ -251,6 +251,7 @@ class MainActivity : Activity() {
             isChecked = ImageStore.useShizuku(this@MainActivity)
             setOnCheckedChangeListener { _, on ->
                 ImageStore.setUseShizuku(this@MainActivity, on)
+                refreshPreview()
                 if (on) ShizukuInput.connect(this@MainActivity) { msg ->
                     Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                 }
@@ -268,7 +269,9 @@ class MainActivity : Activity() {
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: AdapterView<*>?) = Unit
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position + 1 == ImageStore.shizukuSpeed(this@MainActivity)) return
                     ImageStore.setShizukuSpeed(this@MainActivity, position + 1)
+                    refreshPreview()
                 }
             }
         })
@@ -299,6 +302,24 @@ class MainActivity : Activity() {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                     if (position == ImageStore.inset(this@MainActivity)) return
                     ImageStore.setInset(this@MainActivity, position)
+                    refreshPreview()
+                }
+            }
+        })
+        settings.addView(text("Khoảng cách giữa các nét tô", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
+        settings.addView(text("Số lớn thì vẽ nhanh hơn; bị sọc hở thì chọn số nhỏ hơn.", 11f, false, muted))
+        settings.addView(Spinner(this).apply {
+            this.adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                listOf("1 hàng (kín nhất, lâu)", "2 hàng (nhanh)", "3 hàng (nhanh nhất)")
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            setSelection(ImageStore.rowStep(this@MainActivity) - 1)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position + 1 == ImageStore.rowStep(this@MainActivity)) return
+                    ImageStore.setRowStep(this@MainActivity, position + 1)
                     refreshPreview()
                 }
             }
@@ -386,7 +407,7 @@ class MainActivity : Activity() {
             layoutParams = lp(4)
         }
         ramBox.addView(text("Giới hạn RAM cho MAX", 13f, true))
-        val physicalRam = ImageStore.physicalRamMb(this)
+                val physicalRam = ImageStore.physicalRamMb(this)
         ramBox.addView(text(
             if (physicalRam > 0L) "RAM vật lý: $physicalRam MB. Mức chọn bị giới hạn theo RAM trống và heap còn lại."
             else "Không đọc được RAM vật lý; MAX bị giới hạn ở mức an toàn tối thiểu.",
@@ -396,7 +417,7 @@ class MainActivity : Activity() {
         val ramSpinner = Spinner(this).apply {
             val adapter = ArrayAdapter(
                 this@MainActivity,
-                                android.R.layout.simple_spinner_item,
+                android.R.layout.simple_spinner_item,
                 ramChoices.map { "$it MB" }
             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             this.adapter = adapter
@@ -612,6 +633,7 @@ class MainActivity : Activity() {
                         maxQuality, safeRamMb, ultraRowsAllowed
                     )
                     // Chỉ xử lý phần 1 để ước tính (các phần còn lại tương tự); xem phần khác khi bấm vào hình.
+                    com.autodraw.app.service.DrawPlan.rowStep = ImageStore.rowStep(ctx)
                     com.autodraw.app.service.DrawPlan.inset = ImageStore.inset(ctx)
                     com.autodraw.app.service.DrawPlan.verticalPass = ImageStore.verticalPass(ctx)
                     val (plan, steps) = ss.stepsFor(0)
@@ -786,9 +808,4 @@ class MainActivity : Activity() {
             setColor(if (on) 0xFFE0F2F1.toInt() else 0xFFFFF3E0.toInt())
             cornerRadius = 12 * resources.displayMetrics.density
         }
-    }
-
-    private companion object {
-        const val REQ_IMAGE = 1001
-    }
-}
+ 
