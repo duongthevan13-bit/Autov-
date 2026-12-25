@@ -356,7 +356,9 @@ object ImagePlanner {
                     }
 
         // Tìm viền đen có sẵn TRƯỚC khi làm rõ (làm rõ sẽ làm viền nhạt đi).
-        val wantLines = smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper && pixelGrid <= 0
+        // Lưới mịn: viền dày nhiều ô, tô như màu thường mới đúng ảnh. Tách viền ở đây làm viền bị đứt cục.
+        val wantLines = smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper && pixelGrid <= 0 &&
+            maxOf(gw, gh) <= 400
         val art = if (wantLines) {
             LineArt.find(FloatArray(n) { 0.299f * r[it] + 0.587f * g[it] + 0.114f * b[it] }, gw, gh, noEdge)
         } else null
@@ -388,7 +390,7 @@ object ImagePlanner {
             lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
         }
         val edge: BooleanArray? =
-            if (art == null && smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper)
+            if (art == null && wantLines)
                 ImageAnalyzer.edgeMask(lum, gw, gh, noEdge)
             else null
 
@@ -396,7 +398,7 @@ object ImagePlanner {
         if (edge != null && fit == FIT_WHOLE) {
             val k = minOf(gw.toFloat() / src.width, gh.toFloat() / src.height)
             val left = (gw - src.width * k) / 2f
-            val top = (gh - src.height * k) / 2f
+                        val top = (gh - src.height * k) / 2f
             for (i in 0 until n) {
                 val x = i % gw
                 val y = i / gw
