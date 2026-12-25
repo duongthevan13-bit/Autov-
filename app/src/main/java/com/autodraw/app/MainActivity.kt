@@ -277,6 +277,32 @@ class MainActivity : Activity() {
             isChecked = ImageStore.lineLayer(this@MainActivity)
             setOnCheckedChangeListener { _, on -> ImageStore.setLineLayer(this@MainActivity, on) }
         })
+        settings.addView(android.widget.CheckBox(this).apply {
+            text = "Tô thêm lượt dọc (ít sót hơn, lâu hơn)"
+            isChecked = ImageStore.verticalPass(this@MainActivity)
+            setOnCheckedChangeListener { _, on ->
+                ImageStore.setVerticalPass(this@MainActivity, on)
+                refreshPreview()
+            }
+        })
+        settings.addView(text("Lùi nét vào trong mép (chống lem)", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
+        settings.addView(text("Còn lem thì tăng số; hở khe giữa hai màu thì giảm.", 11f, false, muted))
+        settings.addView(Spinner(this).apply {
+            this.adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                (0..6).map { if (it == 0) "Không lùi" else "$it ô" }
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            setSelection(ImageStore.inset(this@MainActivity))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position == ImageStore.inset(this@MainActivity)) return
+                    ImageStore.setInset(this@MainActivity, position)
+                    refreshPreview()
+                }
+            }
+        })
         settings.addView(text("Phân tích ảnh thông minh", 13f, true).apply { setPadding(0, px(8), 0, px(2)) })
         settings.addView(text("Tự cân sáng, tăng tương phản và vẽ viền đen cho nét rõ hơn.", 11f, false, muted))
         val smartSpinner = Spinner(this).apply {
@@ -370,7 +396,7 @@ class MainActivity : Activity() {
         val ramSpinner = Spinner(this).apply {
             val adapter = ArrayAdapter(
                 this@MainActivity,
-                android.R.layout.simple_spinner_item,
+                                android.R.layout.simple_spinner_item,
                 ramChoices.map { "$it MB" }
             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             this.adapter = adapter
@@ -586,9 +612,11 @@ class MainActivity : Activity() {
                         maxQuality, safeRamMb, ultraRowsAllowed
                     )
                     // Chỉ xử lý phần 1 để ước tính (các phần còn lại tương tự); xem phần khác khi bấm vào hình.
+                    com.autodraw.app.service.DrawPlan.inset = ImageStore.inset(ctx)
+                    com.autodraw.app.service.DrawPlan.verticalPass = ImageStore.verticalPass(ctx)
                     val (plan, steps) = ss.stepsFor(0)
                     val n = ss.count
-                    val ms = DrawPlan.estimateMs(steps, DrawPlan.strokeTimeScale(ctx)) * n + ss.frameOverheadMs()
+                    val ms = DrawPlan.estimateMs(steps, DrawPlan.strokeTimeScale(ctx), ImageStore.estimateSpeed(ctx)) * n + ss.frameOverheadMs()
                     val finish = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(System.currentTimeMillis() + ms))
                     val rowPx = (px.height() / plan.gridH).toInt()
                     val msg = "~${DrawPlan.drawStrokeCount(steps)} nét/phần, ${plan.colors.size} màu, lưới ${plan.gridW}×${plan.gridH}\n" +
