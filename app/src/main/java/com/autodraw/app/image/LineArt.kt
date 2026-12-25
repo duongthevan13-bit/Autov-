@@ -2,13 +2,12 @@ package com.autodraw.app.image
 
 import kotlin.math.hypot
 
-/** Xử lý ảnh đã có sẵn viền đen: lấy đường GIỮA của mỗi nét để vẽ một lần, và bo mượt mép mảng màu. */
+/** Xử lý ảnh đã có sẵn viền đen: lấy đường GIỮA của mỗi nét để vẽ một lần, . */
 object LineArt {
     private const val DARK_LUM = 80f
     private const val CONTRAST = 25f
     /** Mảng tối dày hơn 2*THICK+1 ô (lông mi, áo tối) không phải nét viền: để cho lớp tô. */
     private const val THICK = 5
-    private const val MIN_EDGE_CELLS = 24f
 
     class Result(
         /** Đường giữa (mảnh 1 ô) của các nét. */
@@ -78,28 +77,6 @@ object LineArt {
                 }
             }
             for (i in done) todo[i] = false
-        }
-    }
-
-    /** Đường cong đi theo mép trong của mảng [inside], để che răng cưa của các đoạn tô ngang. */
-    fun edges(w: Int, h: Int, inside: (Int) -> Boolean): List<ImagePlanner.Line> {
-        var any = false
-        val mask = BooleanArray(w * h) { i ->
-            val x = i % w
-            val edge = inside(i) && (
-                (x > 0 && !inside(i - 1)) || (x < w - 1 && !inside(i + 1)) ||
-                    (i >= w && !inside(i - w)) || (i < w * (h - 1) && !inside(i + w))
-                )
-            if (edge) any = true
-            edge
-        }
-        if (!any) return emptyList()
-        return LineTracer.trace(mask, w, h).filter { ln ->
-            var len = 0f
-            for (i in 1 until ln.xy.size / 2) {
-                len += hypot(ln.xy[2 * i] - ln.xy[2 * i - 2], ln.xy[2 * i + 1] - ln.xy[2 * i - 1])
-            }
-            len >= MIN_EDGE_CELLS
         }
     }
 
