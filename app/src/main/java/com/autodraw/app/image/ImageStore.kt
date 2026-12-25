@@ -167,10 +167,6 @@ object ImageStore {
 
     fun setLineLayer(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("line_layer", on).apply()
 
-    fun verticalPass(ctx: Context): Boolean = prefs(ctx).getBoolean("vertical_pass", false)
-
-    fun setVerticalPass(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("vertical_pass", on).apply()
-
     /** Hệ số tốc độ dùng để ước tính thời gian. */
     fun estimateSpeed(ctx: Context): Int = if (useShizuku(ctx)) shizukuSpeed(ctx) else 1
 
@@ -181,6 +177,10 @@ object ImageStore {
     fun rowStep(ctx: Context): Int = prefs(ctx).getInt("row_step", 2).coerceIn(1, 3)
 
     fun setRowStep(ctx: Context, n: Int) = prefs(ctx).edit().putInt("row_step", n).apply()
+
+    fun artist(ctx: Context): Boolean = prefs(ctx).getBoolean("artist", false)
+
+    fun setArtist(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean("artist", on).apply()
 
     /** Gửi nét vẽ qua Shizuku thay cho cử chỉ Trợ năng. */
     fun useShizuku(ctx: Context): Boolean = prefs(ctx).getBoolean("use_shizuku", false)
