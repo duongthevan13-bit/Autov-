@@ -30,7 +30,8 @@ object PartPlanner {
         parts: Int,
         private val maxQuality: Boolean,
         private val maxRamMb: Int = 512,
-        private val ultraRowsAllowed: Boolean = false
+        private val ultraRowsAllowed: Boolean = false,
+        private val mergeColors: Boolean = true
     ) {
         val cols: Int
         val rows: Int
@@ -63,7 +64,10 @@ object PartPlanner {
         /** Chỉ gom màu phần [i] (để xem trước), không dựng bước vẽ. */
         fun planOnly(i: Int): ImagePlanner.Plan {
             val tile = ImagePlanner.crop(bmp, cols, rows, i)
-            return ImagePlanner.plan(tile, aspect, detail, areaRows, fit, dark, maxQuality, maxRamMb, ultraRows = ultraRowsAllowed)
+            return ImagePlanner.plan(
+                tile, aspect, detail, areaRows, fit, dark, maxQuality, maxRamMb,
+                ultraRows = ultraRowsAllowed, mergeColors = mergeColors
+            )
         }
 
         /**
