@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Biểu tượng một màu cho Android 13+ (icon theo chủ đề hệ thống/Material You). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M26,88 C36,82 44,92 54,86 S70,84 76,80"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.5" />
+    <path android:fillColor="#FFFFFF" android:pathData="M44,66 L72,38 L82,48 L54,76 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M44,66 L54,76 L34,82 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M74,36 L79,31 L89,41 L84,46 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M24,30 L27,37 L34,40 L27,43 L24,50 L21,43 L14,40 L21,37 Z" />
+</vector>
