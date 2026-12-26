@@ -376,6 +376,19 @@ class MainActivity : Activity() {
         }
         settings.addView(maxSwitch)
 
+        val mergeSwitch = Switch(this).apply {
+            text = "Gộp màu gần nhau (tắt để vẽ sát ảnh gốc hơn, nhiều màu hơn, vẽ lâu hơn)"
+            textSize = 14f
+            setTextColor(ink)
+            isChecked = ImageStore.mergeColors(this@MainActivity)
+            layoutParams = lp(8)
+            setOnCheckedChangeListener { _, enabled ->
+                ImageStore.setMergeColors(this@MainActivity, enabled)
+                refreshPreview()
+            }
+        }
+        settings.addView(mergeSwitch)
+
         val ramBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = lp(4)
@@ -385,7 +398,7 @@ class MainActivity : Activity() {
         ramBox.addView(text(
             if (physicalRam > 0L) "RAM vật lý: $physicalRam MB. Mức chọn bị giới hạn theo RAM trống và heap còn lại."
             else "Không đọc được RAM vật lý; MAX bị giới hạn ở mức an toàn tối thiểu.",
-            11f, false, muted
+                        11f, false, muted
         ))
         val ramChoices = ImageStore.availableRamChoices(this)
         val ramSpinner = Spinner(this).apply {
@@ -609,7 +622,8 @@ class MainActivity : Activity() {
                             { i -> ImageStore.load(ctx, ImageStore.partName(kind.name, i)) },
                             { i -> ImageStore.has(ctx, ImageStore.partName(kind.name, i)) },
                             cal, w, h, px, kind, ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx),
-                            ImageStore.detail(ctx), rows, maxQuality, safeRamMb, ultraRowsAllowed
+                            ImageStore.detail(ctx), rows, maxQuality, safeRamMb, ultraRowsAllowed,
+                            ImageStore.mergeColors(ctx)
                         )
                         val first = bs.filled.firstOrNull()
                         val shown = first?.let { bs.stepsFor(it) }
@@ -629,7 +643,7 @@ class MainActivity : Activity() {
                     val ss = PartPlanner.Session(
                         bmp!!, cal, w, h, px, ImageStore.detail(ctx), ImageStore.fit(ctx), rows,
                         ImageStore.strokeAuto(ctx), ImageStore.brushMaxPx(ctx), ImageStore.parts(ctx),
-                        maxQuality, safeRamMb, ultraRowsAllowed
+                        maxQuality, safeRamMb, ultraRowsAllowed, ImageStore.mergeColors(ctx)
                     )
                     // Chỉ xử lý phần 1 để ước tính (các phần còn lại tương tự); xem phần khác khi bấm vào hình.
                     com.autodraw.app.service.DrawPlan.rowStep = ImageStore.rowStep(ctx)
@@ -784,7 +798,7 @@ class MainActivity : Activity() {
             val c = Calibration(this).canvas()
             val maxQuality = ImageStore.maxQuality(this)
             val safeRamMb = ImageStore.effectiveRamBudgetMb(this, ImageStore.maxRamMb(this))
-            val ultraRowsAllowed = ImageStore.canUse2500Rows(this)
+                        val ultraRowsAllowed = ImageStore.canUse2500Rows(this)
             val eff = ImagePlanner.effectiveRows(
                 lim, (c.bottom - c.top) * h, maxQuality,
                 safeRamMb, ultraRowsAllowed, c.width() / c.height()
