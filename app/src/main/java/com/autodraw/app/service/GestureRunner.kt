@@ -28,13 +28,7 @@ sealed class Step {
     ) : Step()
     data class Wait(val ms: Long) : Step()
     /** Chụp màn hình, đọc màu tại (x, y) và so với [rgb] mong muốn. Không chạm gì lên màn hình. */
-    class CheckColor(
-        val x: Float, val y: Float, val rgb: Int,
-        /** minX, maxX, y của 3 thanh H, S, V. */
-        val bars: FloatArray,
-        /** Vị trí H, S, V đã kéo (0..1). */
-        val hsv: FloatArray
-    ) : Step()
+    data class CheckColor(val x: Float, val y: Float, val rgb: Int) : Step()
     /** Đánh dấu bắt đầu phần [index] (khi chia ảnh): không chạm gì lên màn hình, chỉ để cửa sổ xem đổi sang phần đó. */
     data class Part(val index: Int) : Step()
     /** Xin các bước của phần [index] (xử lý khi tới lượt, để không dựng sẵn cả ảnh vào bộ nhớ). */
@@ -398,93 +392,32 @@ class GestureRunner(private val service: AccessibilityService) {
                 }
             }
             bmp?.recycle()
-                        onStepDone(gen, step, true)
+            onStepDone(gen, step, true)
         }
     }
 
-    /**
-     * Đọc màu trong ô xem trước; nếu lệch thì kéo bù 3 thanh H/S/V rồi đọc lại (tối đa COLOR_FIXES lần).
-     * [set] = vị trí thanh đang đặt; [best]/[bestD] = vị trí cho màu gần đúng nhất đã thử.
-     */
-    private fun checkColor(
-        step: Step.CheckColor, gen: Int,
-        tries: Int = 0, set: FloatArray = step.hsv.copyOf(),
-        best: FloatArray = step.hsv.copyOf(), bestD: Int = Int.MAX_VALUE
-    ) {
+    private fun checkColor(step: Step.CheckColor, gen: Int) {
         val svc = service as? AutoDrawService
-        if (gen != generation || svc == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                if (gen != generation || svc == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             onStepDone(gen, step, true)
             return
         }
         svc.grabScreen { bmp ->
-            if (bmp == null || gen != generation) {
-                bmp?.recycle()
-                onStepDone(gen, step, true)
-                return@grabScreen
-            }
-            val px = bmp.getPixel(
-                step.x.toInt().coerceIn(0, bmp.width - 1), step.y.toInt().coerceIn(0, bmp.height - 1)
-            )
-            bmp.recycle()
-            val d = Math.abs(Color.red(px) - Color.red(step.rgb)) +
-                Math.abs(Color.green(px) - Color.green(step.rgb)) +
-                Math.abs(Color.blue(px) - Color.blue(step.rgb))
-
-            fun finish(diff: Int) {
-                colorChecks++
-                colorDiffSum += diff
-                if (diff > COLOR_TOLERANCE) colorMismatch++
-                onStepDone(gen, step, true)
-            }
-
-            // Lệch quá nhiều thì có lẽ đọc nhầm chỗ (chưa căn đúng ô xem trước): không kéo bù.
-            if (tries == 0 && (d <= COLOR_GOOD || d > COLOR_UNREADABLE)) {
-                finish(d)
-            } else if (d >= bestD) {
-                // Kéo bù không tốt hơn: trả về vị trí tốt nhất.
-                drag(step.bars, set, best, gen, 0) { finish(bestD) }
-            } else if (d <= COLOR_GOOD || tries >= COLOR_FIXES) {
-                finish(d)
-            } else {
-                val want = FloatArray(3)
-                val got = FloatArray(3)
-                Color.colorToHSV(step.rgb, want)
-                Color.colorToHSV(px, got)
-                var dh = (want[0] - got[0]) / 360f
-                if (dh > 0.5f) dh -= 1f
-                if (dh < -0.5f) dh += 1f
-                // Màu gần xám thì sắc độ đọc được không đáng tin.
-                if (want[1] < 0.15f || got[1] < 0.15f) dh = 0f
-                val next = floatArrayOf(
-                    (set[0] + dh).coerceIn(0f, 1f),
-                    (set[1] + want[1] - got[1]).coerceIn(0f, 1f),
-                    (set[2] + want[2] - got[2]).coerceIn(0f, 1f)
-                )
-                drag(step.bars, set, next, gen, 0) {
-                    // Android giới hạn tần suất chụp màn hình nên chờ hơn 1 giây.
-                    handler.postDelayed({ checkColor(step, gen, tries + 1, next, set, d) }, 1100L)
+            if (bmp != null) {
+                if (gen == generation) {
+                    val x = step.x.toInt().coerceIn(0, bmp.width - 1)
+                    val y = step.y.toInt().coerceIn(0, bmp.height - 1)
+                    val px = bmp.getPixel(x, y)
+                    val d = Math.abs(Color.red(px) - Color.red(step.rgb)) +
+                        Math.abs(Color.green(px) - Color.green(step.rgb)) +
+                        Math.abs(Color.blue(px) - Color.blue(step.rgb))
+                    colorChecks++
+                    colorDiffSum += d
+                    if (d > COLOR_TOLERANCE) colorMismatch++
                 }
+                bmp.recycle()
             }
-        }
-    }
-
-    /** Kéo lần lượt các thanh cần đổi từ [from] sang [to], theo thứ tự S, V, H. */
-    private fun drag(bars: FloatArray, from: FloatArray, to: FloatArray, gen: Int, n: Int, then: () -> Unit) {
-        if (n >= 3 || gen != generation) {
-            then()
-            return
-        }
-        val i = (n + 1) % 3
-        if (Math.abs(to[i] - from[i]) < 0.003f) {
-            drag(bars, from, to, gen, n + 1, then)
-            return
-        }
-        val min = bars[3 * i]
-        val max = bars[3 * i + 1]
-        val y = bars[3 * i + 2]
-        val start = if (to[i] > 0.5f) to[i] - 0.08f else to[i] + 0.08f
-        dispatchThen(listOf(PointF(min + (max - min) * start, y), PointF(min + (max - min) * to[i], y)), 300L) {
-            handler.postDelayed({ drag(bars, from, to, gen, n + 1, then) }, 150L)
+            onStepDone(gen, step, true)
         }
     }
 
@@ -548,8 +481,5 @@ class GestureRunner(private val service: AccessibilityService) {
         const val VERIFY_TOLERANCE = 50
         /** Tổng chênh lệch R+G+B (0..765) cho phép giữa màu mong muốn và màu đọc được. */
         const val COLOR_TOLERANCE = 90
-        private const val COLOR_GOOD = 18
-        private const val COLOR_UNREADABLE = 200
-        private const val COLOR_FIXES = 0 // tắt tự kéo bù màu: làm màu lệch nặng hơn
     }
 }
