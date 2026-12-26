@@ -398,7 +398,7 @@ class OverlayController(
         if (running) showStopBar() else hideStopBar()
     }
         private fun showStopBar() {
-                    if (stopBar != null) return
+                                if (stopBar != null) return
         val bar = LinearLayout(service).apply {
                                     orientation = LinearLayout.HORIZONTAL
             background = rounded(0xE6212121.toInt(), 14)
@@ -530,6 +530,7 @@ class OverlayController(
         val parts = if (testBmp != null) 1 else ImageStore.parts(service)
         val maxQ = if (testBmp != null) false else ImageStore.maxQuality(service)
         val maxRamMb = ImageStore.maxRamMb(service)
+        val mergeColors = ImageStore.mergeColors(service)
         DrawPlan.inset = ImageStore.inset(service)
         DrawPlan.artist = ImageStore.artist(service)
         DrawPlan.rowStep = ImageStore.rowStep(service)
@@ -539,7 +540,10 @@ class OverlayController(
         Thread {
             try {
                 val rows = ImagePlanner.effectiveRows(progressive, px.height(), maxQ, maxRamMb)
-                val session = PartPlanner.Session(bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ, maxRamMb)
+                val session = PartPlanner.Session(
+                    bmp, cal, w, h, px, detail, fit, rows, auto, brushMax, parts, maxQ, maxRamMb,
+                    mergeColors = mergeColors
+                )
                 val (plan, steps) = session.stepsFor(0)
                 ui.post { building = false; refreshState(); if (panel != null) onDone(Built(plan, steps, px, session)) }
             } catch (e: Throwable) {
@@ -562,6 +566,7 @@ class OverlayController(
         val brushMax = ImageStore.brushMaxPx(service)
         val maxQ = ImageStore.maxQuality(service)
         val maxRamMb = ImageStore.maxRamMb(service)
+        val mergeColors = ImageStore.mergeColors(service)
         building = true
         showBuildingLabel()
         Thread {
@@ -570,7 +575,8 @@ class OverlayController(
                 val session = BodyPlanner.Session(
                     { i -> ImageStore.load(service, ImageStore.partName(kind.name, i)) },
                     { i -> ImageStore.has(service, ImageStore.partName(kind.name, i)) },
-                    cal, w, h, px, kind, auto, brushMax, detail, rows, maxQ, maxRamMb
+                    cal, w, h, px, kind, auto, brushMax, detail, rows, maxQ, maxRamMb,
+                    mergeColors = mergeColors
                 )
                 if (session.count == 0) {
                     ui.post { building = false; refreshState(); toast("Chưa chọn ảnh cho bộ phận nào của ${kind.label}") }
@@ -792,7 +798,7 @@ class OverlayController(
     }
 
     private fun stopEdit() {
-        edit?.let {
+                edit?.let {
             it.commit()
             try { wm.removeView(it) } catch (_: IllegalArgumentException) { }
         }
