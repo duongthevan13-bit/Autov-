@@ -184,28 +184,29 @@ object DrawPlan {
         return chains
     }
 
-    /** Tô các ô của màu [c] bằng nét dọc: lật x/y rồi dùng lại cách nối nét ngang. */
+    /** Tô các ô của màu [c] bằng nét dọc thẳng, luôn kéo từ trên xuống, hết cột này sang cột kế. */
     private fun verticalSteps(
         c: ImagePlanner.PlannedColor, gw: Int, gh: Int, canvas: RectF, cellW: Float, cellH: Float
     ): List<Step> {
         val mask = BooleanArray(gw * gh)
         for (s in c.segs) for (x in s.x0..s.x1) mask[s.row * gw + x] = true
-        val columns = ArrayList<ImagePlanner.Seg>() // row = cột, x0..x1 = các hàng
+        val out = ArrayList<Step>()
         for (x in 0 until gw) {
+            val px = canvas.left + (x + 0.5f) * cellW
             var y = 0
             while (y < gh) {
                 if (!mask[y * gw + x]) { y++; continue }
                 var end = y
                 while (end + 1 < gh && mask[(end + 1) * gw + x]) end++
-                columns.add(ImagePlanner.Seg(x, y, end))
+                val top = canvas.top + (y + 0.25f) * cellH
+                val len = canvas.top + (end + 0.75f) * cellH - top
+                val n = ceil(len / 30f).toInt().coerceAtLeast(1)
+                val pts = (0..n).map { PointF(px, top + len * it / n) }
+                out.add(Step.Stroke(pts, (60 + len * 0.9f).toLong(), ImagePlanner.Seg(y, x, x), c.rgb))
                 y = end + 1
             }
         }
-        val flipped = RectF(canvas.top, canvas.left, canvas.bottom, canvas.right)
-        return buildChains(columns, gw, flipped, cellH, cellW).map { ch ->
-            val at = ImagePlanner.Seg(ch.first.x0, ch.first.row, ch.first.row)
-            Step.Stroke(ch.pts.map { PointF(it.y, it.x) }, (60 + ch.len * 0.9f).toLong(), at, c.rgb)
-        }
+        return out
     }
 
     private fun lum(rgb: Int): Int =
@@ -397,6 +398,7 @@ object DrawPlan {
         val fills = plan.colors.filter { !it.isOutline }
         val grid = IntArray(gw * gh) { -1 }
         if (painter) for ((n, col) in fills.withIndex()) for (s in col.segs) for (x in s.x0..s.x1) grid[s.row * gw + x] = n
+        
         // Vẽ mảng to trước, chi tiết nhỏ sau cùng để chi tiết không bị đè mất.
         val byArea = !auto && ImagePlanner.pixelGrid <= 0
         val drawList = if (byArea) {
@@ -475,11 +477,8 @@ object DrawPlan {
                     penMode = pen
                 }
                 if (c.segs.isEmpty()) steps.addAll(lineSteps(c, canvas, cellW, cellH))
-                // Viết liền: tô dọc trước rồi tô ngang, chỉ đi trong đúng ô của màu này.
+                // Chỉ viết dọc từ trên xuống, đi đúng các ô của màu này.
                 steps.addAll(verticalSteps(c, gw, gh, canvas, cellW, cellH))
-                for (ch in buildChains(c.segs, gh, canvas, cellW, cellH)) {
-                    steps.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
-                }
                 continue
             }
 
