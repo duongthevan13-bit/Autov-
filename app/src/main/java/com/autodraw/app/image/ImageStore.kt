@@ -123,6 +123,17 @@ object ImageStore {
     }
 
     /**
+     * Gộp màu gần nhau: bật (mặc định) thì các cụm màu gần giống nhau được gộp làm một, ảnh gọn
+     * và sạch hơn, vẽ nhanh hơn. Tắt thì giữ riêng từng cụm màu và tăng số màu lên, vẽ sát ảnh
+     * gốc hơn nhưng nhiều màu hơn nên vẽ lâu hơn nhiều.
+     */
+    fun mergeColors(ctx: Context): Boolean = prefs(ctx).getBoolean("merge_colors", true)
+
+    fun setMergeColors(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean("merge_colors", enabled).apply()
+    }
+
+    /**
      * Các mức RAM cho MAX. Giới hạn ở khoảng 25% heap tối đa của ứng dụng để chừa bộ nhớ
      * cho Android, ảnh nguồn, giao diện và các thành phần khác.
      */
