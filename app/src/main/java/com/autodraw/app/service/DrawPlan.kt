@@ -6,7 +6,6 @@ import android.graphics.RectF
 import com.autodraw.app.config.Calibration
 import com.autodraw.app.config.Target
 import com.autodraw.app.image.ImagePlanner
-import com.autodraw.app.image.ImageStore
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -45,19 +44,6 @@ object DrawPlan {
     /** Đặt trước mỗi lượt vẽ: thêm một lớp mới trong HiPaint rồi mới vẽ viền. */
     @Volatile
     var lineLayer = false
-
-    /** Số ô mà tâm nét lùi vào trong mép vùng màu (khoảng nửa bề rộng cọ). 0 = không lùi. */
-    @Volatile
-    var inset = 1
-
-    /** Khoảng cách (ô) giữa hai nét tô. */
-    @Volatile
-    var rowStep = 2
-
-    /** Kiểu hoạ sĩ: tô nền, đi viền rồi chấm sáng sau cùng. */
-    @Volatile
-    var artist = false
-
     private const val PIXEL_PEN = 2 // bút thứ 3 trong game
     /** Vị trí số 5 trên thanh cỡ cọ, tính theo tỉ lệ từ đầu trái sang đầu phải. */
     private const val PIXEL_SIZE_F = 0.103f
@@ -67,6 +53,8 @@ object DrawPlan {
 
     /** Độ dài tối đa (px) của một nét liền, để mỗi cử chỉ không quá dài. */
     private const val MAX_CHAIN_PX = 5000f
+
+    private class Chain(val pts: List<PointF>, val len: Float, val first: ImagePlanner.Seg)
 
     /** Bề dày nét viền theo ô lưới: đủ dày để rõ nét nhưng vẫn mảnh, gọn. */
     private const val LINE_WIDTH_CELLS = 1.5f
@@ -110,13 +98,35 @@ object DrawPlan {
         return out
     }
 
+    /** Tô các ô của màu [c] bằng nét dọc: lật x/y rồi dùng lại cách nối nét ngang. */
+    private fun verticalSteps(
+        c: ImagePlanner.PlannedColor, gw: Int, gh: Int, canvas: RectF, cellW: Float, cellH: Float
+    ): List<Step> {
+        val mask = BooleanArray(gw * gh)
+        for (s in c.segs) for (x in s.x0..s.x1) mask[s.row * gw + x] = true
+        val columns = ArrayList<ImagePlanner.Seg>() // row = cột, x0..x1 = các hàng
+        for (x in 0 until gw) {
+            var y = 0
+            while (y < gh) {
+                if (!mask[y * gw + x]) { y++; continue }
+                var end = y
+                while (end + 1 < gh && mask[(end + 1) * gw + x]) end++
+                columns.add(ImagePlanner.Seg(x, y, end))
+                y = end + 1
+            }
+        }
+        val flipped = RectF(canvas.top, canvas.left, canvas.bottom, canvas.right)
+        return buildChains(columns, gw, flipped, cellH, cellW).map { ch ->
+            val at = ImagePlanner.Seg(ch.first.x0, ch.first.row, ch.first.row)
+            Step.Stroke(ch.pts.map { PointF(it.y, it.x) }, (60 + ch.len * 0.9f).toLong(), at, c.rgb)
+        }
+    }
+
     /**
      * Nối các đoạn ngang cùng màu nằm ở hàng liền kề (chồng nhau theo x) thành MỘT nét liền: bút không nhấc lên,
      * đi hết đoạn này rồi xuống hàng dưới tại chỗ hai đoạn chồng nhau (nên không tô lấn sang màu khác) và đi tiếp.
      * Bút chỉ "nhảy" (nét mới) khi không còn đoạn cùng màu nối được.
      */
-    private class Chain(val pts: List<PointF>, val len: Float, val first: ImagePlanner.Seg)
-
     private fun buildChains(segs: List<ImagePlanner.Seg>, gh: Int, canvas: RectF, cellW: Float, cellH: Float): List<Chain> {
         if (segs.isEmpty()) return emptyList()
         val sorted = segs.sortedWith(compareBy({ it.row }, { it.x0 }))
@@ -184,60 +194,6 @@ object DrawPlan {
         return chains
     }
 
-    private fun lum(rgb: Int): Int =
-        (((rgb shr 16) and 255) * 299 + ((rgb shr 8) and 255) * 587 + (rgb and 255) * 114) / 1000
-
-    /** Đốm sáng: mảng nhỏ, rất sáng, xung quanh tối (ánh trong mắt, bóng tóc). */
-    private fun highlights(
-        fills: List<ImagePlanner.PlannedColor>, grid: IntArray, gw: Int, gh: Int
-    ): List<ImagePlanner.PlannedColor> {
-        val light = BooleanArray(fills.size) { lum(fills[it].rgb) > 190 }
-        val seen = BooleanArray(gw * gh)
-        val pick = BooleanArray(gw * gh)
-        for (start in grid.indices) {
-            if (seen[start] || grid[start] < 0 || !light[grid[start]]) continue
-            val cells = ArrayList<Int>()
-            var around = 0L
-            var edges = 0
-            seen[start] = true
-            cells.add(start)
-            var head = 0
-            while (head < cells.size) {
-                val i = cells[head++]
-                val x = i % gw
-                val next = intArrayOf(
-                    if (x > 0) i - 1 else -1, if (x < gw - 1) i + 1 else -1,
-                    i - gw, if (i + gw < grid.size) i + gw else -1
-                )
-                for (j in next) {
-                    if (j < 0 || grid[j] < 0) continue
-                    if (light[grid[j]]) {
-                        if (!seen[j]) { seen[j] = true; cells.add(j) }
-                    } else {
-                        around += lum(fills[grid[j]].rgb)
-                        edges++
-                    }
-                }
-            }
-            if (cells.size in 3..250 && edges > 0 && around / edges < 140) for (i in cells) pick[i] = true
-        }
-        return fills.indices.mapNotNull { n ->
-            val col = fills[n]
-            val segs = ArrayList<ImagePlanner.Seg>()
-            for (s in col.segs) {
-                var x = s.x0
-                while (x <= s.x1) {
-                    if (!pick[s.row * gw + x]) { x++; continue }
-                    var end = x
-                    while (end < s.x1 && pick[s.row * gw + end + 1]) end++
-                    segs.add(ImagePlanner.Seg(s.row, x, end))
-                    x = end + 1
-                }
-            }
-            if (segs.isEmpty()) null else ImagePlanner.PlannedColor(col.rgb, col.h, col.s, col.v, segs)
-        }
-    }
-
     fun toSteps(
         plan: ImagePlanner.Plan,
         cal: Calibration,
@@ -249,9 +205,7 @@ object DrawPlan {
         /** Giá trị H, S, V đang đặt trong HiPaint; được cập nhật khi xong để phần ảnh kế tiếp nối tiếp đúng. */
         state: FloatArray = FloatArray(4),
         /** Thêm bước kiểm tra chỗ chưa tô sau khi tô xong các màu (chỉ nét thủ công). */
-        verify: Boolean = false,
-        /** Loại bút dùng để tô (0 = bút thứ 1). */
-        pen: Int = LINE_PEN
+        verify: Boolean = false
     ): List<Step> {
         fun pt(t: Target): PointF {
             val p = cal.point(t)
@@ -284,7 +238,7 @@ object DrawPlan {
         val thickOk = auto && k >= 2 && thickD >= fineD * 1.5f
 
         val steps = ArrayList<Step>()
-        
+
         fun setSize(f: Float) {
             if (size.value >= 0f && abs(f - size.value) <= 0.004f) return
             steps.add(Step.Tap(penBtn.x, penBtn.y)) // bút đang chọn: bấm một lần mở bảng cỡ cọ
@@ -330,7 +284,7 @@ object DrawPlan {
             // Màu phải thấy ở mỗi ô: màu sau đè lên màu trước.
             val expected = IntArray(gw * gh)
             val fills = plan.colors.filter { !it.isOutline }
-            for (col in fills.sortedByDescending { f -> f.segs.sumOf { it.x1 - it.x0 + 1 } }) for (s in col.segs) for (x in s.x0..s.x1) expected[s.row * gw + x] = col.rgb
+            for (col in fills) for (s in col.segs) for (x in s.x0..s.x1) expected[s.row * gw + x] = col.rgb
             val snapshot = floatArrayOf(hue.value, sat.value, vl.value, penMode.toFloat())
             steps.add(Step.Verify(expected, gw, gh, canvas, { bad ->
                 val missing = fills.mapNotNull { col ->
@@ -355,38 +309,7 @@ object DrawPlan {
             }))
         }
 
-        // Chỉ lượt ngoài cùng (verify = true) mới làm các bước hoạ sĩ.
-        val painter = artist && verify && !auto && ImagePlanner.pixelGrid <= 0
-
-        /** Vẽ thêm một nhóm màu bằng bút [type], dùng lại toàn bộ cách đặt màu ở trên. */
-        fun extra(colors: List<ImagePlanner.PlannedColor>, type: Int) {
-            if (colors.isEmpty()) return
-            val st = floatArrayOf(hue.value, sat.value, vl.value, penMode.toFloat())
-            steps.addAll(
-                toSteps(ImagePlanner.Plan(gw, gh, colors, plan.preview), cal, w, h, canvas, false, brushMaxPx, st, pen = type)
-            )
-            hue.value = st[0]; sat.value = st[1]; vl.value = st[2]
-            penMode = st[3].toInt()
-        }
-
-        // Màu (chỉ số trong fills) của từng ô; -1 = không tô.
-        val fills = plan.colors.filter { !it.isOutline }
-        val grid = IntArray(gw * gh) { -1 }
-        if (painter) for ((n, col) in fills.withIndex()) for (s in col.segs) for (x in s.x0..s.x1) grid[s.row * gw + x] = n
-
-        // Vẽ mảng to trước, chi tiết nhỏ sau cùng để chi tiết không bị đè mất.
-        val byArea = !auto && ImagePlanner.pixelGrid <= 0
-        val drawList = if (byArea) {
-            fills.sortedByDescending { col -> col.segs.sumOf { it.x1 - it.x0 + 1 } } +
-                plan.colors.filter { it.isOutline }
-        } else plan.colors
-        // Ô nào còn chờ màu vẽ sau đè lên (số lớn hơn = vẽ muộn hơn).
-        val turn = IntArray(gw * gh) { -1 }
-        if (byArea) for ((n, col) in drawList.withIndex()) {
-            if (!col.isOutline) for (s in col.segs) for (x in s.x0..s.x1) turn[s.row * gw + x] = n
-        }
-
-        for ((index, c) in drawList.withIndex()) {
+        for (c in plan.colors) {
             if (c.isOutline) addVerify()
             if (c.isOutline && c.lines.isEmpty()) continue
             if (c.isOutline && lineLayer) {
@@ -398,23 +321,19 @@ object DrawPlan {
             }
             steps.add(Step.Tap(colorBtn.x, colorBtn.y))
             steps.add(Step.Wait(900))
-                        val sliders = arrayOf(hue, sat, vl)
+            val sliders = arrayOf(hue, sat, vl)
             val targets = floatArrayOf((c.h / 360f).coerceIn(0f, 1f), c.s.coerceIn(0f, 1f), c.v.coerceIn(0f, 1f))
-            // Luôn kéo đủ 3 thanh: không đoán màu đang chọn trong HiPaint. H kéo sau cùng,
-            // vì khi S hoặc V bằng 0 thì bảng màu có thể không giữ được H.
-            for (i in intArrayOf(1, 2, 0)) {
+            for (i in sliders.indices) {
                 val s = sliders[i]
                 val to = targets[i]
-                val from = if (to > 0.5f) to - 0.08f else to + 0.08f
-                steps.add(Step.Stroke(listOf(PointF(s.xAt(from), s.y), PointF(s.xAt(to), s.y)), 300))
-                steps.add(Step.Wait(150))
-                s.value = to
+                if (abs(to - s.value) > 0.004f) {
+                    steps.add(Step.Stroke(listOf(PointF(s.xAt(s.value), s.y), PointF(s.xAt(to), s.y)), 300))
+                    steps.add(Step.Wait(150))
+                    s.value = to
+                }
             }
             // Đọc màu thật trong ô xem trước (khi bảng màu còn mở) để biết chỉnh có đúng không.
-            val bars = floatArrayOf(
-                hue.min.x, hue.max.x, hue.y, sat.min.x, sat.max.x, sat.y, vl.min.x, vl.max.x, vl.y
-            )
-            steps.add(Step.CheckColor(preview.x, preview.y, c.rgb, bars, targets))
+            steps.add(Step.CheckColor(preview.x, preview.y, c.rgb))
             steps.add(Step.Tap(close.x, close.y))
             steps.add(Step.Wait(900))
 
@@ -427,7 +346,7 @@ object DrawPlan {
                     }
                 } else {
                     setSize(fracOf(max(cellW, cellH) * LINE_WIDTH_CELLS))
-                                    }
+                }
                 steps.addAll(lineSteps(c, canvas, cellW, cellH))
                 continue
             }
@@ -450,12 +369,13 @@ object DrawPlan {
             }
 
             if (!auto) {
-                if (penMode != pen) {
-                    selectPen(pen)
-                    penMode = pen
+                if (penMode != LINE_PEN) {
+                    selectPen(LINE_PEN)
+                    penMode = LINE_PEN
                 }
-                if (c.segs.isEmpty()) steps.addAll(lineSteps(c, canvas, cellW, cellH))
                 // Viết liền: các đoạn cùng màu nối nhau thành một nét, chỉ nhấc bút khi hết đường nối.
+                // Lượt 1 tô dọc, lượt 2 (bên dưới) tô ngang để bớt sót.
+                steps.addAll(verticalSteps(c, gw, gh, canvas, cellW, cellH))
                 for (ch in buildChains(c.segs, gh, canvas, cellW, cellH)) {
                     steps.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
                 }
@@ -478,7 +398,7 @@ object DrawPlan {
                     var x = 0
                     while (x < gw) {
                         if (fullCol(x, y0)) {
-                            val start = x
+                                                        val start = x
                             while (x + 1 < gw && fullCol(x + 1, y0)) x++
                             // Chỉ dùng cọ to cho vùng đủ rộng; k ô ở hai đầu để cọ nhỏ tô (đầu cọ to là hình tròn).
                             if (x - start + 1 >= 2 * k + 2) {
@@ -527,43 +447,30 @@ object DrawPlan {
             }
         }
         addVerify()
-        if (painter) extra(highlights(fills, grid, gw, gh), LINE_PEN) // chấm sáng đè lên trên cùng
         state[0] = hue.value; state[1] = sat.value; state[2] = vl.value
         if (state.size > 3) state[3] = penMode.toFloat()
         return steps
     }
 
-    /** Tốc độ nét đang dùng (chỉ Shizuku mới tăng tốc được). */
-    fun speedOf(context: Context): Int = ImageStore.estimateSpeed(context)
-
-    /** Tỉ lệ thời gian thật / tính toán đã đo trên máy này, lưu riêng cho từng mức tốc độ. */
+    /** Hệ số thời gian nét đã học từ các thao tác vẽ thực tế trên thiết bị này. */
     fun strokeTimeScale(context: Context): Float = context.applicationContext
         .getSharedPreferences("draw_timing", Context.MODE_PRIVATE)
-        .getFloat("factor_${speedOf(context)}", 1f)
-        .coerceIn(0.3f, 4f)
+        .getFloat("stroke_scale", 1f)
+        .coerceIn(0.5f, 3f)
 
-    fun saveTimeScale(context: Context, speed: Int, factor: Float) {
-        context.applicationContext.getSharedPreferences("draw_timing", Context.MODE_PRIVATE)
-            .edit().putFloat("factor_$speed", factor.coerceIn(0.3f, 4f)).apply()
+    /** Ước lượng theo đúng hàng đợi GestureRunner; chỉ thời lượng nét được hiệu chuẩn theo thiết bị. */
+    fun estimateMs(steps: List<Step>, strokeScale: Float = 1f): Long = steps.sumOf {
+        when (it) {
+            is Step.Stroke -> if (it.seg != null) (it.durationMs * strokeScale.coerceIn(0.5f, 3f)).toLong() else it.durationMs
+            is Step.Wait -> it.ms
+            is Step.Tap -> 40L
+            is Step.CheckColor -> 700L
+            is Step.Part -> 0L
+            is Step.Load -> 0L
+            is Step.NextTab -> 1500L
+            is Step.Verify -> 2000L
+        } + 80L
     }
-
-    /** Thời gian tính toán của một bước, gồm cả độ trễ giữa hai bước. */
-    fun baseCostMs(step: Step, speed: Int): Long = 80L + when (step) {
-        // Cùng quy tắc rút ngắn nét như GestureRunner: không dưới 24ms.
-        is Step.Stroke -> if (step.seg != null && speed > 1) {
-            (step.durationMs / speed).coerceAtLeast(min(step.durationMs, 24L))
-        } else step.durationMs
-        is Step.Wait -> step.ms
-        is Step.Tap -> 40L
-        is Step.CheckColor -> 700L
-        is Step.Part -> 0L
-        is Step.Load -> 0L
-        is Step.NextTab -> 1500L
-        is Step.Verify -> 2000L
-    }
-
-    fun estimateMs(steps: List<Step>, strokeScale: Float = 1f, speed: Int = 1): Long =
-        (steps.sumOf { baseCostMs(it, speed) } * strokeScale).toLong()
 
     /** Số nét vẽ thật (không tính thao tác chỉnh màu / cỡ cọ). */
     fun drawStrokeCount(steps: List<Step>): Int = steps.count { it is Step.Stroke && it.seg != null }
