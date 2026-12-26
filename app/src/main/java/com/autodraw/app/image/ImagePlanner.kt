@@ -356,9 +356,8 @@ object ImagePlanner {
                     }
 
         // Tìm viền đen có sẵn TRƯỚC khi làm rõ (làm rõ sẽ làm viền nhạt đi).
-        // Lưới mịn: viền dày nhiều ô, tô như màu thường mới đúng ảnh. Tách viền ở đây làm viền bị đứt cục.
         val wantLines = smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper && pixelGrid <= 0 &&
-            maxOf(gw, gh) <= 400
+            maxOf(gw, gh) <= 400 // lưới mịn mà tách viền thì viền bị đứt cục
         val art = if (wantLines) {
             LineArt.find(FloatArray(n) { 0.299f * r[it] + 0.587f * g[it] + 0.114f * b[it] }, gw, gh, noEdge)
         } else null
@@ -381,16 +380,16 @@ object ImagePlanner {
 
         if (hq) {
                         ImageFilters.sharpen(r, g, b, gw, gh, 0.45f)
-                                    for (i in 0 until n) {
+            for (i in 0 until n) {
                 lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
             }
         }
-                
+        
         for (i in 0 until n) {
             lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
         }
         val edge: BooleanArray? =
-            if (art == null && wantLines)
+            if (art == null && smartLevel >= ImageAnalyzer.ENHANCE_OUTLINE && !darkPaper)
                 ImageAnalyzer.edgeMask(lum, gw, gh, noEdge)
             else null
 
@@ -398,8 +397,8 @@ object ImagePlanner {
         if (edge != null && fit == FIT_WHOLE) {
             val k = minOf(gw.toFloat() / src.width, gh.toFloat() / src.height)
             val left = (gw - src.width * k) / 2f
-                        val top = (gh - src.height * k) / 2f
-            for (i in 0 until n) {
+            val top = (gh - src.height * k) / 2f
+                        for (i in 0 until n) {
                 val x = i % gw
                 val y = i / gw
                 val nearSide = left >= 1f && (x < left + 3f || x > gw - left - 4f)
@@ -632,16 +631,7 @@ object ImagePlanner {
             }
         }
 
-        if (pixelGrid <= 0) {
-            val palette = IntArray(k + 1)
-            for (cl in clusters) palette[cl.id] = cl.rgb
-            Fringe.remove(smooth, gw, gh, palette)
-        }
-        // Màu nào không còn ô sau khi xoá màu pha thì bỏ hẳn, khỏi tốn thời gian chọn màu.
-        val remaining = IntArray(k + 1)
-        for (i in 0 until n) remaining[smooth[i]]++
-
-        val drawn = clusters.filter { !it.paper && remaining[it.id] > 0 }.sortedByDescending { it.lum }
+        val drawn = clusters.filter { !it.paper }.sortedByDescending { it.lum }
         val order = IntArray(k + 1) { -1 }
 
         for (j in drawn.indices) order[drawn[j].id] = j
@@ -668,7 +658,8 @@ object ImagePlanner {
         }
 
         val baseColors = drawn.mapIndexed { j, cl ->
-            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, layerSegs[j])
+            val curves = if (wantLines) LineArt.edges(gw, gh) { order[smooth[it]] >= j } else emptyList()
+            PlannedColor(cl.rgb, cl.h, cl.s, cl.v, layerSegs[j], curves)
         }
         // Nét viền vẽ đè lên cuối cùng bằng màu đen để hình sắc nét.
         val edgeSegs = if (edge != null) ImageAnalyzer.edgeSegs(edge, gw, gh) else emptyList()
@@ -768,4 +759,3 @@ object ImagePlanner {
     fun isDarkBackground(src: Bitmap): Boolean =
         ImageFilters.hasDarkBorder(src)
 }
-
