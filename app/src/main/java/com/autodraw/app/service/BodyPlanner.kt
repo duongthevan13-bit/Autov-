@@ -96,7 +96,8 @@ object BodyPlanner {
         private val gridRows: Int,
         private val maxQuality: Boolean,
         private val maxRamMb: Int = 512,
-        private val ultraRowsAllowed: Boolean = false
+        private val ultraRowsAllowed: Boolean = false,
+        private val mergeColors: Boolean = true
     ) {
         /** Các tab có ảnh. */
         val filled: List<Int> = kind.parts.indices.filter(has)
@@ -110,7 +111,7 @@ object BodyPlanner {
             val (composed, dark) = compose(bmp, bounds(kind.parts[i], kind.box), aspect)
             val plan = ImagePlanner.plan(
                 composed, aspect, detail, gridRows, ImagePlanner.FIT_WHOLE, dark,
-                maxQuality, maxRamMb, ultraRows = ultraRowsAllowed
+                maxQuality, maxRamMb, ultraRows = ultraRowsAllowed, mergeColors = mergeColors
             )
             composed.recycle()
             return plan
