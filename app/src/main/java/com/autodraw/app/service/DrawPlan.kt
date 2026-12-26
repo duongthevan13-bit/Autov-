@@ -407,7 +407,7 @@ object DrawPlan {
         } else plan.colors
         // Ô nào còn chờ màu vẽ sau đè lên (số lớn hơn = vẽ muộn hơn).
         val turn = IntArray(gw * gh) { -1 }
-        if (byArea) for ((n, col) in drawList.withIndex()) {
+        if (byArea || ImagePlanner.pixelGrid > 0) for ((n, col) in drawList.withIndex()) {
             if (!col.isOutline) for (s in col.segs) for (x in s.x0..s.x1) turn[s.row * gw + x] = n
         }
 
@@ -459,14 +459,24 @@ object DrawPlan {
                     selectPen(PIXEL_PEN)
                     penMode = PIXEL_PEN
                 }
-                // Đi qua tâm các ô: một ô là một chấm, các ô liền nhau là một đường kéo.
+                // Kéo từ 1/5 ô đầu đến 4/5 ô cuối: chấm 1 ô cũng đủ dài để HiPaint ghi nhận.
                 for (sg in c.segs) {
                     val y = canvas.top + (sg.row + 0.5f) * cellH
-                    val a = canvas.left + (sg.x0 + 0.5f) * cellW
-                    val len = max((sg.x1 - sg.x0) * cellW, 1f)
+                    // Ô kề bên thuộc màu vẽ SAU thì lấn sang một ô: màu sau đè lên, không còn khe trắng cạnh viền.
+                    val row = sg.row * gw
+                    val first = if (sg.x0 > 0 && turn[row + sg.x0 - 1] > index) sg.x0 - 1 else sg.x0
+                    val last = if (sg.x1 < gw - 1 && turn[row + sg.x1 + 1] > index) sg.x1 + 1 else sg.x1
+                    val a = canvas.left + (first + 0.15f) * cellW
+                    val len = (last - first + 0.7f) * cellW
                     val n = ceil(len / 30f).toInt().coerceAtLeast(1)
                     val pts = (0..n).map { PointF(a + len * it / n, y) }
                     steps.add(Step.Stroke(pts, (60 + len * 0.9f).toLong(), sg, c.rgb))
+                    // Ô đơn hay bị rớt (viền chéo): chấm thêm một lần theo chiều dọc.
+                    if (sg.x0 == sg.x1) {
+                        val x = canvas.left + (sg.x0 + 0.5f) * cellW
+                        val dot = listOf(PointF(x, y - 0.3f * cellH), PointF(x, y + 0.3f * cellH))
+                        steps.add(Step.Stroke(dot, 70L, sg, c.rgb))
+                    }
                 }
                 continue
             }
