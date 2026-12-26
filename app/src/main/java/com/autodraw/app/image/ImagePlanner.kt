@@ -113,6 +113,8 @@ object ImagePlanner {
     const val MERGE_LAB_DIST = 3.5f
 
     const val MAX_COLORS = 128
+    /** Số màu tối đa khi tắt gộp màu (chế độ vẽ sát ảnh gốc). */
+    const val NO_MERGE_MAX_COLORS = 256
     const val MAX_GRID_W = 1200
 
     val PART_CHOICES = intArrayOf(1, 2, 4, 6, 9, 12, 16)
@@ -186,7 +188,13 @@ object ImagePlanner {
         ultraRows: Boolean = maxQuality && maxRamMb > MAX_RAM_FOR_ULTRA_ROWS_MB,
         paperSkip: Boolean = skipPaper,
         smart: Int = ImageAnalyzer.level,
-        subject: Int = SubjectMask.mode
+        subject: Int = SubjectMask.mode,
+        /**
+         * true (mặc định): gộp các cụm màu gần giống nhau làm một, ảnh gọn và vẽ nhanh hơn.
+         * false: giữ riêng từng cụm màu và tăng số màu lên, vẽ sát ảnh gốc hơn nhưng vẽ lâu hơn nhiều
+         * vì mỗi màu phải đổi H/S/V riêng trên HiPaint.
+         */
+        mergeColors: Boolean = true
     ): Plan {
         // Vẽ pixel không thêm nét viền.
         val smartLevel = if (pixelGrid > 0) 0 else smart.coerceIn(0, 2)
@@ -230,7 +238,10 @@ object ImagePlanner {
         val gw = if (pixelGrid > 0) pixelGrid else targetGw
         val gh = if (pixelGrid > 0) (pixelGrid / canvasAspect).roundToInt().coerceAtLeast(8) else targetGh
         // Máy ít RAM dùng ít cụm màu hơn; máy có ngân sách lớn phân biệt màu tốt hơn.
-        val k = if (pixelGrid > 0) 16 else if (maxQuality) maxColorsForBudget(maxBudgetMb) else COLOR_COUNT[d]
+        val baseK = if (pixelGrid > 0) 16 else if (maxQuality) maxColorsForBudget(maxBudgetMb) else COLOR_COUNT[d]
+        // Không gộp màu: không có bước gộp để giảm bớt số cụm, nên tăng số cụm ban đầu lên
+        // để nhiều sắc độ gần nhau vẫn được tách ra thay vì bị k-means gom chung ngay từ đầu.
+        val k = if (mergeColors || pixelGrid > 0) baseK else minOf(NO_MERGE_MAX_COLORS, baseK * 2)
         // Giữ nguyên chuỗi lọc hiện có ở cả hai chế độ; MAX tăng độ phân giải và số màu.
         val hq = true
         val darkPaper = forceDark ?: ImageFilters.hasDarkBorder(src)
@@ -387,7 +398,7 @@ object ImagePlanner {
                 
         for (i in 0 until n) {
             lum[i] = 0.299f * r[i] + 0.587f * g[i] + 0.114f * b[i]
-        }
+                    }
         val edge: BooleanArray? =
             if (art == null && wantLines)
                 ImageAnalyzer.edgeMask(lum, gw, gh, noEdge)
@@ -558,7 +569,7 @@ object ImagePlanner {
         }
 
         // Gộp các màu gần nhau để nền chuyển sắc không bị chia dải, vùng tô đều và sạch hơn.
-        PaletteTools.mergeClose(label, k, c0, c1, c2, MERGE_LAB_DIST)
+        if (mergeColors) PaletteTools.mergeClose(label, k, c0, c1, c2, MERGE_LAB_DIST)
 
         val cr = FloatArray(k)
         val cg = FloatArray(k)
