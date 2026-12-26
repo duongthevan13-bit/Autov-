@@ -111,85 +111,77 @@ object DrawPlan {
     }
 
     /**
-     * Tô kiểu máy in: quét từng hàng lưới, hàng chẵn đi sang phải, hàng lẻ đi sang trái.
-     * Mỗi đoạn là một nét ngang thẳng nên nét nằm đúng vị trí của ảnh.
-     *
-     * [under] là các ô sẽ bị màu vẽ SAU đè lên. Nét được đi xuyên qua các ô đó (đỡ phải nhấc bút)
-     * và lấn thêm 1 ô ở hai đầu để giữa hai màu không hở.
+     * Nối các đoạn ngang cùng màu nằm ở hàng liền kề (chồng nhau theo x) thành MỘT nét liền: bút không nhấc lên,
+     * đi hết đoạn này rồi xuống hàng dưới tại chỗ hai đoạn chồng nhau (nên không tô lấn sang màu khác) và đi tiếp.
+     * Bút chỉ "nhảy" (nét mới) khi không còn đoạn cùng màu nối được.
      */
-    private fun rasterSteps(
-        c: ImagePlanner.PlannedColor, under: BooleanArray, gw: Int, gh: Int,
-        canvas: RectF, cellW: Float, cellH: Float
-    ): List<Step> {
-        if (c.segs.isEmpty()) return lineSteps(c, canvas, cellW, cellH)
-        val own = BooleanArray(gw * gh)
-        for (s in c.segs) for (x in s.x0..s.x1) own[s.row * gw + x] = true
+    private class Chain(val pts: List<PointF>, val len: Float, val first: ImagePlanner.Seg)
 
-        val out = ArrayList<Step>()
-        for (y in 0 until gh) {
-            val row = y * gw
-            val runs = ArrayList<ImagePlanner.Seg>()
-            var x = 0
-            while (x < gw) {
-                if (!own[row + x]) { x++; continue }
-                var start = x
-                var last = x // ô cuối cùng thật sự thuộc màu này
-                var i = x + 1
-                while (i < gw && (own[row + i] || under[row + i])) {
-                    if (own[row + i]) last = i
-                    i++
+    private fun buildChains(segs: List<ImagePlanner.Seg>, gh: Int, canvas: RectF, cellW: Float, cellH: Float): List<Chain> {
+        if (segs.isEmpty()) return emptyList()
+        val sorted = segs.sortedWith(compareBy({ it.row }, { it.x0 }))
+        val n = sorted.size
+        val rowStart = IntArray(gh + 2)
+        for (sg in sorted) rowStart[sg.row + 1]++
+        for (r in 1..gh + 1) rowStart[r] += rowStart[r - 1]
+        val used = BooleanArray(n)
+        fun xl(sg: ImagePlanner.Seg) = canvas.left + (sg.x0 + 0.25f) * cellW
+        fun xr(sg: ImagePlanner.Seg) = canvas.left + (sg.x1 + 0.75f) * cellW
+        fun yy(sg: ImagePlanner.Seg) = canvas.top + (sg.row + 0.5f) * cellH
+        val chains = ArrayList<Chain>()
+        for (i in 0 until n) {
+            if (used[i]) continue
+            used[i] = true
+            var cur = i
+            val pts = ArrayList<PointF>()
+            var len = 0f
+            var curX = xl(sorted[i])
+            var curY = yy(sorted[i])
+            pts.add(PointF(curX, curY))
+            fun go(x: Float, y: Float) {
+                len += abs(x - curX) + abs(y - curY)
+                pts.add(PointF(x, y))
+                curX = x
+                curY = y
+            }
+            go(xr(sorted[i]), curY)
+            while (len < MAX_CHAIN_PX) {
+                val sg = sorted[cur]
+                val r2 = sg.row + 1
+                if (r2 >= gh) break
+                // Tìm (nhị phân) đoạn đầu tiên ở hàng dưới có x1 >= sg.x0, rồi lấy đoạn chưa dùng chồng lên sg.
+                var lo = rowStart[r2]
+                var hi = rowStart[r2 + 1]
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (sorted[mid].x1 >= sg.x0) hi = mid else lo = mid + 1
                 }
-                x = last + 1
-                if (start > 0 && under[row + start - 1]) start--
-                val end = if (last < gw - 1 && under[row + last + 1]) last + 1 else last
-                runs.add(ImagePlanner.Seg(y, start, end))
+                var nxt = -1
+                var j = lo
+                val end = rowStart[r2 + 1]
+                while (j < end) {
+                    val t = sorted[j]
+                    if (t.x0 > sg.x1) break
+                    if (!used[j]) { nxt = j; break }
+                    j++
+                }
+                if (nxt < 0) break
+                val t = sorted[nxt]
+                used[nxt] = true
+                val ovLo = canvas.left + (max(sg.x0, t.x0) + 0.25f) * cellW
+                val ovHi = canvas.left + (min(sg.x1, t.x1) + 0.75f) * cellW
+                val linkX = curX.coerceIn(ovLo, max(ovLo, ovHi))
+                go(linkX, curY)
+                val ny = yy(t)
+                go(linkX, ny)
+                val a = xl(t)
+                val b = xr(t)
+                if (abs(linkX - a) <= abs(linkX - b)) { go(a, ny); go(b, ny) } else { go(b, ny); go(a, ny) }
+                cur = nxt
             }
-            val backward = y % 2 == 1
-            if (backward) runs.reverse()
-            val py = canvas.top + (y + 0.5f) * cellH
-            for (sg in runs) {
-                val left = canvas.left + (sg.x0 + 0.25f) * cellW
-                val right = canvas.left + (sg.x1 + 0.75f) * cellW
-                val pts = doubleLine(left, right, py, y, own, under, gw, gh, canvas.left, cellW, cellH)
-                if (backward) pts.reverse()
-                var len = 0f
-                for (i in 1 until pts.size) len += hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
-                out.add(Step.Stroke(pts, (60 + len * 0.9f).toLong(), sg, c.rgb))
-            }
+            chains.add(Chain(pts, len, sorted[i]))
         }
-        return out
-    }
-
-    /** Lượt về hạ xuống bao nhiêu so với lượt đi, tính theo chiều cao một hàng. */
-    private const val RETURN_DROP = 0.6f
-
-    /**
-     * Một cử chỉ gồm hai đường thẳng: đi ngang, rồi quay về thấp hơn một chút để chạm hàng dưới.
-     * Chỉ hạ xuống ở chỗ ô bên dưới cùng màu (hoặc sẽ được màu sau đè lên) nên không lem.
-     */
-    private fun doubleLine(
-        left: Float, right: Float, py: Float, row: Int, own: BooleanArray, under: BooleanArray,
-        gw: Int, gh: Int, originX: Float, cellW: Float, cellH: Float
-    ): ArrayList<PointF> {
-        fun cell(x: Float) = ((x - originX) / cellW).toInt().coerceIn(0, gw - 1)
-        fun dropAt(gx: Int): Float {
-            val i = (row + 1) * gw + gx
-            return if (row + 1 < gh && (own[i] || under[i])) cellH * RETURN_DROP else 0f
-        }
-        val pts = arrayListOf(PointF(left, py), PointF(right, py))
-        val first = cell(left)
-        var gx = cell(right)
-        var x = right
-        while (gx >= first) {
-            val drop = dropAt(gx)
-            while (gx > first && dropAt(gx - 1) == drop) gx--
-            val end = max(left, originX + gx * cellW)
-            pts.add(PointF(x, py + drop))
-            pts.add(PointF(end, py + drop))
-            x = end
-            gx--
-        }
-        return pts
+        return chains
     }
 
     private fun lum(rgb: Int): Int =
@@ -398,7 +390,7 @@ object DrawPlan {
             if (c.isOutline) addVerify()
             if (c.isOutline && c.lines.isEmpty()) continue
             if (c.isOutline && lineLayer) {
-                                for (t in listOf(Target.BTN_LAYERS, Target.LAYER_PANEL_ADD, Target.CLOSE_EMPTY)) {
+                for (t in listOf(Target.BTN_LAYERS, Target.LAYER_PANEL_ADD, Target.CLOSE_EMPTY)) {
                     val p = pt(t)
                     steps.add(Step.Tap(p.x, p.y))
                     steps.add(Step.Wait(1200))
@@ -406,7 +398,7 @@ object DrawPlan {
             }
             steps.add(Step.Tap(colorBtn.x, colorBtn.y))
             steps.add(Step.Wait(900))
-            val sliders = arrayOf(hue, sat, vl)
+                        val sliders = arrayOf(hue, sat, vl)
             val targets = floatArrayOf((c.h / 360f).coerceIn(0f, 1f), c.s.coerceIn(0f, 1f), c.v.coerceIn(0f, 1f))
             // Luôn kéo đủ 3 thanh: không đoán màu đang chọn trong HiPaint. H kéo sau cùng,
             // vì khi S hoặc V bằng 0 thì bảng màu có thể không giữ được H.
@@ -462,8 +454,11 @@ object DrawPlan {
                     selectPen(pen)
                     penMode = pen
                 }
-                val under = BooleanArray(gw * gh) { turn[it] > index }
-                steps.addAll(rasterSteps(c, under, gw, gh, canvas, cellW, cellH))
+                if (c.segs.isEmpty()) steps.addAll(lineSteps(c, canvas, cellW, cellH))
+                // Viết liền: các đoạn cùng màu nối nhau thành một nét, chỉ nhấc bút khi hết đường nối.
+                for (ch in buildChains(c.segs, gh, canvas, cellW, cellH)) {
+                    steps.add(Step.Stroke(ch.pts, (60 + ch.len * 0.9f).toLong(), ch.first, c.rgb))
+                }
                 continue
             }
 
