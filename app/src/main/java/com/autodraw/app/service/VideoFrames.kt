@@ -115,7 +115,8 @@ object VideoFrames {
             Canvas(flat).apply { drawColor(ImagePlanner.PAPER_PURPLE); drawBitmap(src, 0f, 0f, null) }
             val plan = ImagePlanner.plan(
                 flat, canvas.width() / canvas.height(), ImageStore.detail(ctx), rows, ImagePlanner.FIT_WHOLE,
-                ImagePlanner.isDarkBackground(flat), ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx), smart = 1
+                ImagePlanner.isDarkBackground(flat), ImageStore.maxQuality(ctx), ImageStore.maxRamMb(ctx), smart = 1,
+                mergeColors = ImageStore.mergeColors(ctx)
             )
             val gw = plan.gridW
             val gh = plan.gridH
